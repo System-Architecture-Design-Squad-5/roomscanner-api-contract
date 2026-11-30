@@ -1,20 +1,18 @@
-"""Generate the OpenAPI and AsyncAPI specifications for the RoomScanner squad API contract.
+"""Generate the AsyncAPI (Kafka) specification for the RoomScanner squad API contract.
 
-One schema dictionary feeds all three files so field names and types cannot drift.
+Kafka is the only CP <-> PP transport. One schema dictionary feeds the spec so field names and types cannot drift.
 Usage (from the repository root): python -m pip install -r tools/requirements-validation.txt
                                  python tools/generate_specs.py .
 """
 import copy
 from datetime import datetime, timedelta
-import json
 import pathlib
-import re
 import sys
 
 import yaml
 
 ROOT = pathlib.Path(sys.argv[1])
-VERSION = "1.0.0"
+VERSION = "2.0.0"
 
 
 # ---------------------------------------------------------------- helpers
@@ -82,12 +80,12 @@ def enum(values, desc):
 
 
 def described(schema_ref, desc):
-    """Attach a description to a $ref (OpenAPI 3.0 ignores siblings of $ref, so wrap in allOf)."""
+    """Attach a description to a $ref (JSON Schema Draft 4 ignores siblings of $ref, so wrap in allOf)."""
     return {"allOf": [schema_ref], "description": desc}
 
 
 def absent(*names):
-    """OpenAPI 3.0-compatible prohibition of context-inappropriate fields."""
+    """Draft 4-compatible prohibition of context-inappropriate fields."""
     return {"not": {"anyOf": [{"required": [name]} for name in names]}}
 
 
@@ -347,13 +345,13 @@ S["Error"] = obj({
         "code": s("Stable machine-readable code"),
         "message": s("Human-readable message, safe to show to end users"),
         "details": arr(ref("ErrorDetail")),
-        "httpStatus": i("Kafka responses only: equivalent HTTP status"),
+        "httpStatus": i("HTTP-style status class (400-599). Required on every Kafka ERROR reply; drives resend decisions and frontend mapping."),
         "refundRequiredByPayer": b("CreateBooking only: CP must refund a payment it already captured (Ultimo ESCROW, Decision D-14)"),
         "refundIssuedByBeneficiary": b("CreateBooking only, Medium DIRECT: PP has a refund reference for the unbound capture. Read returnPaymentStatus for the outcome (Decision D-14)."),
         "returnPaymentReference": s("With refundIssuedByBeneficiary=true: the gateway refund ID", pattern=r"\S"),
         "returnPaymentStatus": ref("ReturnPaymentStatus"),
         "availableQuantity": i("INSUFFICIENT_AVAILABILITY only", minimum=0),
-        "requestId": s("Echo of X-Request-Id or the Kafka messageId"),
+        "requestId": s("messageId of the request attempt this error answers"),
         "timestamp": dt(),
     }, ["code", "message", "requestId", "timestamp"]),
 }, ["error"], "Standard error body (01-conventions.md Section 5).")
@@ -373,18 +371,6 @@ S["Error"]["properties"]["error"]["allOf"] = [
              "httpStatus": {"enum": [409, 422]}}),
     ]},
 ]
-
-S["TokenRequest"] = obj({
-    "clientId": enum(["cp-subsystem", "pp-subsystem"], "Partner client ID"),
-    "clientSecret": s("At least 32 random characters, held in environment variables", minLength=32),
-    "scope": arr(s(), "Requested scopes. Defaults to every scope granted to the client."),
-}, ["clientId", "clientSecret"])
-S["TokenResponse"] = obj({
-    "accessToken": s("Signed JWT (JWS, RS256) identifying the partner system, not an end user"),
-    "tokenType": enum(["Bearer"], "Always Bearer"),
-    "expiresIn": i("Seconds until expiry", minimum=1),
-    "scope": arr(s()),
-}, ["accessToken", "tokenType", "expiresIn", "scope"])
 
 S["Comment"] = obj({
     "reviewId": uuid(), "overallScore": i(minimum=1, maximum=5), "text": s(), "createdAt": dt(), "updatedAt": dt(),
@@ -500,18 +486,6 @@ S["EventSuggestion"] = obj({
 }, ["rank", "providerId", "providerName", "branchId", "name", "type", "logoUrl", "pricePerNight", "totalReviews"],
     "One of the two most highly rated providers in the event city (PP-EVENT-S02).")
 
-S["EventSuggestionRequest"] = obj({
-    "requestId": uuid(), "favoriteId": uuid(), "customerId": uuid(), "event": ref("EventInfo"),
-}, ["requestId", "favoriteId", "customerId", "event"])
-
-S["EventSuggestionResponse"] = obj({
-    "requestId": uuid(), "favoriteId": uuid(), "customerId": uuid(),
-    "event": ref("EventInfo"),
-    "suggestions": arr(ref("EventSuggestion"), maxItems=2),
-    "reason": enum(["NO_AVAILABLE_PROVIDERS_IN_CITY", "ONLY_ONE_AVAILABLE_PROVIDER"], "Present when fewer than 2 suggestions"),
-    "generatedAt": dt(),
-}, ["requestId", "favoriteId", "customerId", "event", "suggestions", "generatedAt"])
-
 S["EmailData"] = obj({
     "bookingCode": s(), "providerName": s(), "branchName": s(), "branchAddress": s(), "branchPhone": PHONE,
     "roomName": s(), "checkInDate": date(), "checkOutDate": date(), "checkInTime": TIME_HHMM,
@@ -547,8 +521,6 @@ S["BookingStatusEvent"]["not"] = obj({
                                       "escrowStatus": {"enum": ["HELD", "REFUNDED"]}})}),
 })
 
-S["BookingEventAck"] = obj({"eventId": uuid(), "accepted": b(), "duplicate": b()}, ["eventId", "accepted", "duplicate"])
-
 S["StarDistribution"] = obj({k: i(minimum=0) for k in "12345"}, list("12345"), "Count of reviews per star value.")
 S["OverallStatistics"] = obj({
     "average": num(minimum=1, maximum=5), "count": i(minimum=0), "distribution": ref("StarDistribution"),
@@ -582,22 +554,13 @@ S["Membership"]["oneOf"] = [
     {"properties": {"tier": {"enum": ["PREMIUM"]}, "status": {"enum": ["ACTIVE", "EXPIRED"]}},
      "required": ["validFrom", "validUntil"]},
 ]
-S["UpdateOrderRequest"] = obj({
-    "action": enum(["COMPLETE", "CANCEL"], "COMPLETE on receptionist approval, CANCEL on cancellation"),
-    "bookingId": uuid(), "reason": s(maxLength=500),
-}, ["action", "bookingId"])
-S["Order"] = obj({
-    "orderId": uuid(), "status": enum(["ISSUED", "COMPLETED", "CANCELLED"], "Simulated order status"),
-    "bookingId": uuid(), "updatedAt": dt(),
-}, ["orderId", "status", "bookingId", "updatedAt"])
-
-# Kafka-only payloads
+# Request payloads
 S["SearchProvidersRequest"] = obj({
     "city": s(maxLength=100), "country": COUNTRY, "q": s(maxLength=200),
     "category": arr(ref("ProviderCategory")), "roomType": arr(ref("RoomType")), "amenities": arr(ref("Amenity")),
     "matchMode": ref("MatchMode"), "checkInDate": date(), "checkOutDate": date(),
     "rooms": i(minimum=1), "sort": ref("SearchSort"), "limit": i(minimum=1, maximum=50), "cursor": s(),
-}, ["city"], "Kafka payload equivalent of the PP-OP-01 query parameters.")
+}, ["city"], "PP-OP-01 request payload.")
 S["GetBranchRequest"] = obj({"branchId": uuid(), "checkInDate": date(), "checkOutDate": date()}, ["branchId"])
 S["ListRoomsRequest"] = obj({
     "branchId": uuid(), "checkInDate": date(), "checkOutDate": date(), "rooms": i(minimum=1),
@@ -743,8 +706,6 @@ SUGG = [
      "branchId": "9a8b7c6d-0000-4000-8000-000000000271", "name": "Song Lo Riverside Homestay", "type": "HOMESTAY",
      "logoUrl": "https://cdn.roomscanner.local/logos/songlo_256.webp", "pricePerNight": money(1800), "overallRating": 4.5, "totalReviews": 22},
 ]
-EVSUG_REQ = {"requestId": IDS["request"], "favoriteId": IDS["favorite"], "customerId": IDS["customer"], "event": EVENT}
-EVSUG_RESP = dict(EVSUG_REQ, suggestions=SUGG, generatedAt="2027-02-15T04:00:01Z")
 EMAIL = {"bookingCode": "RS-VN-24F7Q", "providerName": "Thu Bon Family Stays", "branchName": "Riverside Homestay Hoi An",
          "branchAddress": "21 Nguyen Phuc Chu, Hoi An, VN", "branchPhone": "+842353861234", "roomName": "Garden Single Room",
          "checkInDate": "2027-04-10", "checkOutDate": "2027-04-13", "checkInTime": "14:00", "quantity": 2, "adults": 3,
@@ -783,109 +744,15 @@ for subcategory, prefix, labels in [
         option["label"] = label
     STATS["subcategories"].append(sample)
 MEMBER = {"customerId": IDS["customer"], "tier": "PREMIUM", "status": "ACTIVE", "validFrom": "2026-08-01T00:00:00Z", "validUntil": "2027-08-01T00:00:00Z"}
-TOKEN_REQ_CP = {"clientId": "cp-subsystem", "clientSecret": "replace-with-secret-from-environment-0123456789", "scope": ["search:read", "booking:write"]}
-TOKEN_REQ_PP = {"clientId": "pp-subsystem", "clientSecret": "replace-with-secret-from-environment-0123456789", "scope": ["rating:read", "membership:read"]}
-TOKEN_RESP = lambda sc: {"accessToken": "eyJhbGciOiJSUzI1NiIsImtpZCI6InBwLTIwMjYtMTEifQ.eyJzdWIiOiJjcC1zdWJzeXN0ZW0ifQ.c2lnbmF0dXJl",
-                         "tokenType": "Bearer", "expiresIn": 900, "scope": sc}
 
 
-def err(code, msg, details=None, **extra):
-    e = {"code": code, "message": msg}
-    if details:
-        e["details"] = details
-    e.update(extra)
-    e.update({"requestId": "0b6f8f4c-5a5e-4c55-8a39-31b2f1b9b0a7", "timestamp": "2026-11-20T11:00:00Z"})
-    return {"error": e}
-
-
-def ex(value, summary=None):
-    d = {"value": value}
-    if summary:
-        d["summary"] = summary
-    return d
-
-
-# ---------------------------------------------------------------- OpenAPI building blocks
-COMMON_PARAMS = {
-    "XRequestId": {"name": "X-Request-Id", "in": "header", "required": True, "description": "UUID per HTTP call; echoed by the server.", "schema": uuid()},
-    "XCorrelationId": {"name": "X-Correlation-Id", "in": "header", "required": True, "description": "UUID for one logical operation; reused only for its transport retries and response.", "schema": uuid()},
-    "XTraceId": {"name": "X-Trace-Id", "in": "header", "required": True, "description": "Business-flow UUID shared by related operations; maps to Kafka traceId.", "schema": uuid()},
-    "IdempotencyKey": {"name": "Idempotency-Key", "in": "header", "required": True,
-                       "description": "UUID scoped to the authenticated partner and operation. Same key/body replays the original outcome; changed body returns 409. Durable booking/payment uniqueness survives Redis cache expiry.", "schema": uuid()},
-    "Limit": {"name": "limit", "in": "query", "required": False, "description": "Page size.", "schema": i(minimum=1, maximum=50, default=10)},
-    "Cursor": {"name": "cursor", "in": "query", "required": False, "description": "Opaque cursor from pageInfo.nextCursor.", "schema": s()},
-    "CheckInDate": {"name": "checkInDate", "in": "query", "required": False, "description": "Must be sent with checkOutDate. Default: tonight (Decision D-05).", "schema": date()},
-    "CheckOutDate": {"name": "checkOutDate", "in": "query", "required": False, "description": "After checkInDate, at most 30 nights.", "schema": date()},
-    "MembershipTierQuery": {"name": "membershipTier", "in": "query", "required": False, "description": "When PREMIUM, premiumPricePerNight is filled where a policy is assigned.", "schema": ref("MembershipTier")},
-}
-RL_HEADERS = {
-    "X-Request-Id": {"description": "Echo of the request header", "schema": uuid()},
-    "X-Correlation-Id": {"description": "Echo of this logical operation's correlation ID", "schema": uuid()},
-    "X-Trace-Id": {"description": "Echo of the business-flow trace ID", "schema": uuid()},
-    "X-RateLimit-Limit": {"description": "Requests allowed in the window", "schema": i()},
-    "X-RateLimit-Remaining": {"description": "Requests left in the window", "schema": i()},
-    "X-RateLimit-Reset": {"description": "Seconds until the window resets", "schema": i()},
-}
-
-
-def path_param(name, desc):
-    return {"name": name, "in": "path", "required": True, "description": desc, "schema": uuid()}
-
-
-def err_resp(desc, examples, retry_after=False):
-    headers = {name: RL_HEADERS[name] for name in ["X-Request-Id", "X-Correlation-Id", "X-Trace-Id"]}
-    if retry_after:
-        headers["Retry-After"] = {"description": "Seconds before retrying", "schema": i()}
-    return {"description": desc, "headers": headers,
-            "content": {"application/json": {"schema": ref("Error"), "examples": examples}}}
-
-
-STD_RESPONSES = {
-    "BadRequest": err_resp("Malformed or missing fields.", {"validation": ex(err("VALIDATION_ERROR", "checkOutDate must be after checkInDate.", [{"field": "checkOutDate", "issue": "must be after checkInDate"}]))}),
-    "Unauthorized": err_resp("Missing, expired or invalid partner token or signature.", {"unauthenticated": ex(err("PARTNER_UNAUTHENTICATED", "The partner access token is missing or expired."))}),
-    "Forbidden": err_resp("Token lacks the required scope, or the resource is outside the agreed data scope.", {"forbidden": ex(err("PARTNER_FORBIDDEN", "Scope booking:write is required."))}),
-    "NotFound": err_resp("Unknown or archived resource.", {"notFound": ex(err("RESOURCE_NOT_FOUND", "The requested resource does not exist."))}),
-    "TooManyRequests": err_resp("Rate limit exceeded (BE-U04).", {"rateLimited": ex(err("RATE_LIMITED", "Rate limit exceeded for this scope (see common/01-conventions.md Section 7). Retry after the Retry-After interval."))}, retry_after=True),
-    "ServiceUnavailable": err_resp("Destination down or circuit open. Always distinct from 4xx business errors.", {"unavailable": ex(err("SERVICE_UNAVAILABLE", "The service is temporarily unavailable. Retry later."))}, retry_after=True),
-}
-
-
-def R(name):
-    return {"$ref": f"#/components/responses/{name}"}
-
-
-def P(name):
-    return {"$ref": f"#/components/parameters/{name}"}
-
-
-def ok(desc, schema, examples, code="200"):
-    return {code: {"description": desc, "headers": RL_HEADERS,
-                   "content": {"application/json": {"schema": schema, "examples": examples}}}}
-
-
-def body(schema, examples):
-    return {"required": True, "content": {"application/json": {"schema": schema, "examples": examples}}}
-
-
-def std_errors(*codes):
-    m = {"400": "BadRequest", "401": "Unauthorized", "403": "Forbidden", "404": "NotFound", "429": "TooManyRequests", "503": "ServiceUnavailable"}
-    return {c: R(m[c]) for c in codes}
-
-
-def op(op_id, contract_id, summary, desc, tag, scope, params=None, request=None, responses=None, kafka=None, srs=None, security=None):
-    o = {"tags": [tag], "operationId": op_id, "summary": f"{contract_id} {summary}", "description": desc.strip()}
-    if srs:
-        o["description"] += f"\n\n**SRS traceability:** {srs}"
-    if kafka:
-        o["description"] += f"\n\n**Ultimo Kafka binding:** {kafka}"
-    o["x-contract-id"] = contract_id
-    o["parameters"] = [P("XRequestId"), P("XCorrelationId"), P("XTraceId")] + (params or [])
-    if request:
-        o["requestBody"] = request
-    o["responses"] = responses
-    o["security"] = security if security is not None else [{"partnerBearer": []}]
-    o["x-required-scopes"] = [scope]
-    return o
+SEARCH_RESP = {"items": [dict(BRANCH, matchedFields=["category", "roomType", "amenities"], relevanceScore=0.97)],
+               "pageInfo": {"limit": 10, "nextCursor": "eyJzIjowLjk3LCJpZCI6IjI1MCJ9", "hasMore": True},
+               "appliedFilters": {"city": "Hoi An", "q": "Single Bed Free WiFi Homestay", "matchMode": "ANY",
+                                  "recognised": {"category": ["HOMESTAY"], "roomType": ["SINGLE_TWIN_BED"], "amenities": ["FREE_WIFI"]}}}
+BRANCH_DETAILS = {"branch": BRANCH, "description": "Family-run homestay on the Thu Bon river, 5 minutes' walk to the Ancient Town.",
+                  "imageUrls": ["https://cdn.roomscanner.local/branches/250/1.webp"], "checkInTime": "14:00", "checkOutTime": "12:00",
+                  "latestComments": [{"reviewId": IDS["review"], "overallScore": 5, "text": "Lovely hosts and a great breakfast.", "createdAt": "2026-10-02T08:00:00Z"}]}
 
 
 def collect_refs(node, out):
@@ -913,318 +780,6 @@ def prune_schemas(doc):
         collect_refs(S[name], nxt)
         frontier |= nxt - used
     doc["components"]["schemas"] = {k: copy.deepcopy(S[k]) for k in S if k in used}
-
-
-def security_schemes(scopes):
-    return {
-        "partnerBearer": {
-            "type": "http", "scheme": "bearer", "bearerFormat": "JWT",
-            "description": "Custom JSON partner-token issuance at POST /api/v1/partner/auth/token (INT-M03), "
-                           "not an OAuth2 token endpoint. The signed JWS identifies a subsystem. "
-                           "PP's gateway or CP's security filter enforces each operation's x-required-scopes. End-user JWE tokens are never forwarded.",
-            "x-granted-scopes": scopes,
-        }
-    }
-
-
-def token_op(req_ex, resp_ex):
-    return {"post": {
-        "tags": ["Partner authentication"], "operationId": "issuePartnerToken", "summary": "Issue a partner access token",
-        "description": "Custom JSON credential exchange for a short-lived signed JWT; this is not an OAuth2 token endpoint. "
-                       "Secrets are shared out-of-band and never committed. Rate limit: 10 requests per 60 s.",
-        "x-contract-id": "AUTH-01", "security": [],
-        "parameters": [P("XRequestId"), P("XCorrelationId"), P("XTraceId")],
-        "requestBody": body(ref("TokenRequest"), {"default": ex(req_ex)}),
-        "responses": {**ok("Token issued.", ref("TokenResponse"), {"default": ex(resp_ex)}), **std_errors("400", "401", "429")},
-    }}
-
-
-def info(title, desc):
-    return {"title": title, "version": VERSION, "description": desc.strip(),
-            "contact": {"name": "RoomScanner squad API contract", "url": "https://github.com/SQUAD-ORGANIZATION/roomscanner-api-contract"}}
-
-
-def servers(port, host, deployed_desc="Deployed, through the API Gateway on Machine 4"):
-    return [
-        {"url": f"http://localhost:{port}/api/v1/partner", "description": "Local / Simplex"},
-        {"url": f"https://{host}.{{squad}}.roomscanner.local/api/v1/partner",
-         "description": deployed_desc,
-         "variables": {"squad": {"default": "squad", "description": "Squad identifier"}}},
-    ]
-
-
-# ---------------------------------------------------------------- PP OpenAPI
-PP_SCOPES = {"search:read": "PP-OP-01 to PP-OP-04", "quote:write": "PP-OP-05", "booking:write": "PP-OP-06, PP-OP-09",
-             "booking:read": "PP-OP-07, PP-OP-08, PP-OP-10", "event-suggestion:write": "PP-OP-12"}
-pp_paths = {"/auth/token": token_op(TOKEN_REQ_CP, TOKEN_RESP(["search:read", "booking:write"]))}
-
-search_params = [
-    {"name": "city", "in": "query", "required": True, "description": "Case-insensitive exact city match inside the squad's sub-region.", "schema": s(maxLength=100), "example": "Hoi An"},
-    {"name": "country", "in": "query", "required": False, "description": "Narrows the request to one shard (PP-SEARCH-U01).", "schema": COUNTRY},
-    {"name": "q", "in": "query", "required": False, "description": "Simplex: case-insensitive substring on provider and branch name. Medium: multi-field full-text search (Decision D-03).", "schema": s(maxLength=200)},
-    {"name": "category", "in": "query", "required": False, "style": "form", "explode": True, "schema": arr(ref("ProviderCategory"))},
-    {"name": "roomType", "in": "query", "required": False, "style": "form", "explode": True, "schema": arr(ref("RoomType"))},
-    {"name": "amenities", "in": "query", "required": False, "style": "form", "explode": True, "schema": arr(ref("Amenity"))},
-    {"name": "matchMode", "in": "query", "required": False, "schema": ref("MatchMode")},
-    P("CheckInDate"), P("CheckOutDate"),
-    {"name": "rooms", "in": "query", "required": False, "description": "Rooms needed. Branches with fewer available rooms are excluded.", "schema": i(minimum=1, default=1)},
-    {"name": "sort", "in": "query", "required": False, "schema": ref("SearchSort")},
-    P("Limit"), P("Cursor"),
-]
-SEARCH_RESP = {"items": [dict(BRANCH, matchedFields=["category", "roomType", "amenities"], relevanceScore=0.97)],
-               "pageInfo": {"limit": 10, "nextCursor": "eyJzIjowLjk3LCJpZCI6IjI1MCJ9", "hasMore": True},
-               "appliedFilters": {"city": "Hoi An", "q": "Single Bed Free WiFi Homestay", "matchMode": "ANY",
-                                  "recognised": {"category": ["HOMESTAY"], "roomType": ["SINGLE_TWIN_BED"], "amenities": ["FREE_WIFI"]}}}
-pp_paths["/search/providers"] = {"get": op(
-    "searchProviders", "PP-OP-01", "Search providers", "Returns the branches in a city that match the keyword and filters, with cursor pagination for lazy loading. "
-    "OR semantics with results ranked by number of matched terms (Decision D-03).", "Search and catalogue", "search:read",
-    search_params, None,
-    {**ok("Matching branches.", ref("SearchProvidersResponse"), {"mediumFts": ex(SEARCH_RESP, "Medium FTS, OR semantics (CP-SEARCH-M01 example)")}),
-     "400": err_resp("Validation error, city outside the sub-region, or invalid cursor.",
-                     {"cityOutsideSubregion": ex(err("CITY_OUTSIDE_SUBREGION", "Paris is not served by this squad.")),
-                      "invalidCursor": ex(err("INVALID_CURSOR", "The cursor is invalid or expired."))}),
-     **std_errors("401", "403", "429", "503")},
-    "rs.search.request.v1 (type=SEARCH_PROVIDERS) -> rs.search.response.v1 (type=SEARCH_PROVIDERS_RESULT)",
-    "PP-SEARCH-S01, S02, M01, M02, U01, U02; CP-SEARCH-S01, S02, M01, M02")}
-
-BRANCH_DETAILS = {"branch": BRANCH, "description": "Family-run homestay on the Thu Bon river, 5 minutes' walk to the Ancient Town.",
-                  "imageUrls": ["https://cdn.roomscanner.local/branches/250/1.webp"], "checkInTime": "14:00", "checkOutTime": "12:00",
-                  "latestComments": [{"reviewId": IDS["review"], "overallScore": 5, "text": "Lovely hosts and a great breakfast.", "createdAt": "2026-10-02T08:00:00Z"}]}
-pp_paths["/branches/{branchId}"] = {"get": op(
-    "getBranchDetails", "PP-OP-02", "Get branch details", "Public profile of one branch with its rating summary and latest comments sourced from CP.",
-    "Search and catalogue", "search:read", [path_param("branchId", "Branch ID"), P("CheckInDate"), P("CheckOutDate")], None,
-    {**ok("Branch details.", ref("BranchDetails"), {"default": ex(BRANCH_DETAILS)}), **std_errors("400", "401", "403", "404", "429", "503")},
-    "rs.search.request.v1 (type=GET_BRANCH) -> rs.search.response.v1 (type=GET_BRANCH_RESULT)", "PP-SEARCH-S02; CP-SEARCH-S03")}
-
-pp_paths["/branches/{branchId}/rooms"] = {"get": op(
-    "listBranchRooms", "PP-OP-03", "List branch rooms", "Available room listings of a selected branch: name, available quantity, price per night and images.",
-    "Search and catalogue", "search:read",
-    [path_param("branchId", "Branch ID"), P("CheckInDate"), P("CheckOutDate"),
-     {"name": "rooms", "in": "query", "required": False, "schema": i(minimum=1, default=1)},
-     {"name": "roomType", "in": "query", "required": False, "style": "form", "explode": True, "schema": arr(ref("RoomType"))},
-     {"name": "amenities", "in": "query", "required": False, "style": "form", "explode": True, "schema": arr(ref("Amenity"))},
-     P("MembershipTierQuery"), P("Limit"), P("Cursor")], None,
-    {**ok("Room listings.", ref("RoomListResponse"), {"default": ex({"items": [ROOM], "pageInfo": {"limit": 10, "hasMore": False}})}),
-     **std_errors("400", "401", "403", "404", "429", "503")},
-    "rs.search.request.v1 (type=LIST_ROOMS) -> rs.search.response.v1 (type=LIST_ROOMS_RESULT)", "PP-SEARCH-S03, PP-ROOM-U02; CP-SEARCH-S03")}
-
-pp_paths["/rooms/{roomId}"] = {"get": op(
-    "getRoomDetails", "PP-OP-04", "Get room details", "Full details of one active room. Archived rooms return 404 (PP-ROOM-S04).",
-    "Search and catalogue", "search:read", [path_param("roomId", "Room ID"), P("CheckInDate"), P("CheckOutDate"), P("MembershipTierQuery")], None,
-    {**ok("Room details.", ref("RoomDetail"), {"default": ex(ROOM_DETAIL)}), **std_errors("400", "401", "403", "404", "429", "503")},
-    "rs.search.request.v1 (type=GET_ROOM) -> rs.search.response.v1 (type=GET_ROOM_RESULT)", "PP-ROOM-S05, S06; CP-SEARCH-S03")}
-
-pp_paths["/quotes"] = {"post": op(
-    "createPriceQuote", "PP-OP-05", "Create price quote",
-    "PP calculates the price, applying the room's Premium discount policy after verifying membership with CP-OP-02, and holds the inventory for 15 minutes. "
-    "CP charges exactly priceBreakdown.total (Decision D-06).", "Pricing and discounts", "quote:write", [P("IdempotencyKey")],
-    body(ref("QuoteRequest"), {"premium": ex(QUOTE_REQ, "Premium customer, 2 rooms x 3 nights")}),
-    {**ok("Quote created.", ref("Quote"), {"premium": ex(QUOTE)}, code="201"),
-     **std_errors("400", "401", "403", "404", "429"),
-     "409": err_resp("Not enough rooms available, or the Idempotency-Key was reused with a different body.",
-                     {"insufficient": ex(err("INSUFFICIENT_AVAILABILITY", "Only 1 room is available for these dates.", availableQuantity=1)),
-                      "idempotency": ex(err("IDEMPOTENCY_CONFLICT", "This Idempotency-Key was already used with a different request body."))}),
-     "422": err_resp("Business rule violation.", {"quantity": ex(err("BOOKING_QUANTITY_EXCEEDS_GUESTS", "Requested room quantity (4) must not exceed adults + children (3).", [{"field": "quantity", "issue": "must be <= adults + children"}])),
-                                                 "occupancy": ex(err("OCCUPANCY_EXCEEDED", "5 guests exceed the capacity of 2 rooms x 2 guests."))}),
-     "503": err_resp("Service unavailable, or Premium membership could not be verified (fail closed).",
-                     {"membership": ex(err("MEMBERSHIP_VERIFICATION_UNAVAILABLE", "Premium membership could not be verified. Retry or quote as Standard."))}, retry_after=True)},
-    "rs.booking.request.v1 (type=CREATE_QUOTE) -> rs.booking.response.v1 (type=CREATE_QUOTE_RESULT)", "PP-DISCOUNT-S01, S02")}
-
-pp_paths["/bookings"] = {"post": op(
-    "createBooking", "PP-OP-06", "Create booking",
-    "Stores the authoritative reservation as PENDING_APPROVAL and reserves the rooms with no automatic expiry. At Medium and Ultimo PP verifies the "
-    "captured payment directly with the gateway. Durable replay checks precede quote expiry checks. The quote must belong to the customer. "
-    "The quote, CP order and gateway payment may bind to only one booking. Replay an identical request before checking quote expiry, even if its key or transport changed. "
-    "Re-verify Premium eligibility at creation (D-06). "
-    "Terminal rejection after a captured, unbound payment carries refundRequiredByPayer=true at Ultimo (ESCROW). At Medium (DIRECT) PP refunds the "
-    "capture from the provider's merchant account and reports its reference and status (D-14). A timeout or conflict alone does not authorize a refund. "
-    "Served by the primary or redundant booking instance (PP-BOOK-U01). The Idempotency-Key makes retries after failover safe.",
-    "Bookings", "booking:write", [P("IdempotencyKey")],
-    body(ref("CreateBookingRequest"), {"escrow": ex(BOOK_REQ, "Ultimo escrow payment")}),
-    {**ok("Booking created.", ref("Booking"), {"escrow": ex(BOOKING)}, code="201"),
-     **std_errors("400", "401", "403", "429"),
-     "409": err_resp("Quote expired/mismatched/consumed, eligibility changed, availability lost, or duplicate business identity.",
-                     {"quoteExpired": ex(err("QUOTE_EXPIRED", "The price quote has expired. Request a new quote.", refundRequiredByPayer=True)),
-                      "eligibilityChanged": ex(err("MEMBERSHIP_ELIGIBILITY_CHANGED", "Premium eligibility changed before booking creation. Request a new quote.", refundRequiredByPayer=True)),
-                      "mediumRefundedByProvider": ex(err("QUOTE_EXPIRED", "The price quote has expired. Your PayPal payment has been refunded by the provider. Request a new quote.",
-                                                         refundRequiredByPayer=False, refundIssuedByBeneficiary=True,
-                                                         returnPaymentReference="PAYPAL-REFUND-TEST", returnPaymentStatus="SUCCEEDED"), "Medium DIRECT payment (D-14)"),
-                      "quoteMismatch": ex(err("QUOTE_MISMATCH", "The booking dates do not match the quote. Request a new quote.", refundRequiredByPayer=True)),
-                      "insufficient": ex(err("INSUFFICIENT_AVAILABILITY", "The held rooms are no longer available.", refundRequiredByPayer=True)),
-                      "paymentBound": ex(err("PAYMENT_ALREADY_BOUND", "The payment is already bound to a booking. Reconcile the CP order; do not refund it automatically.", refundRequiredByPayer=False)),
-                      "orderBound": ex(err("ORDER_ALREADY_BOUND", "This CP order is already bound to a booking. Reconcile it with PP-OP-08 (orderId).", refundRequiredByPayer=False)),
-                      "quoteConsumed": ex(err("QUOTE_ALREADY_CONSUMED", "This quote was already used by another booking.", refundRequiredByPayer=False)),
-                      "idempotency": ex(err("IDEMPOTENCY_CONFLICT", "This Idempotency-Key was used with a different request body.", refundRequiredByPayer=False))}),
-     "422": err_resp("Business rule or payment verification failure.",
-                     {"quantity": ex(err("BOOKING_QUANTITY_EXCEEDS_GUESTS", "Requested room quantity (4) must not exceed adults + children (3).", [{"field": "quantity", "issue": "must be <= adults + children"}], refundRequiredByPayer=True)),
-                      "occupancy": ex(err("OCCUPANCY_EXCEEDED", "5 guests exceed the capacity of 2 rooms x 2 guests.", refundRequiredByPayer=True)),
-                      "notCaptured": ex(err("PAYMENT_NOT_CAPTURED", "PaymentIntent pi_3QAbCdTEST0001 has no successful capture to return.", refundRequiredByPayer=False)),
-                      "referenceMismatch": ex(err("PAYMENT_REFERENCE_MISMATCH", "chargeReference does not belong to the submitted PaymentIntent.", refundRequiredByPayer=False)),
-                      "amountMismatch": ex(err("PAYMENT_AMOUNT_MISMATCH", "Paid amount 12000 does not equal the quote total 12750.", refundRequiredByPayer=True))}),
-     "503": err_resp("Booking service or membership verification unavailable; retry with the same write identity.",
-                     {"unavailable": ex(err("SERVICE_UNAVAILABLE", "The booking service is temporarily unavailable.")),
-                      "membership": ex(err("MEMBERSHIP_VERIFICATION_UNAVAILABLE", "Premium membership could not be verified. Retry with the same Idempotency-Key.", refundRequiredByPayer=False))}, retry_after=True)},
-    "rs.booking.request.v1 (type=CREATE_BOOKING, key customerId) -> rs.booking.response.v1 (type=CREATE_BOOKING_RESULT)",
-    "PP-BOOK-S01, S02, U01, PP-MONEY-M01, U01; CP-BOOK-S01, S02, CP-MONEY-M01, U01, U04")}
-
-cust_q = {"name": "customerId", "in": "query", "required": True, "description": "Must own the booking.", "schema": uuid()}
-pp_paths["/bookings/{bookingId}"] = {"get": op(
-    "getBooking", "PP-OP-07", "Get booking", "Current authoritative state of one booking, so CP can reconcile with PP (CP-MONEY-U02). "
-    "A booking not owned by customerId returns 404 so its existence is not disclosed.", "Bookings", "booking:read",
-    [path_param("bookingId", "Booking ID"), cust_q], None,
-    {**ok("Booking.", ref("BookingSummary"), {"default": ex(SUMMARY)}), **std_errors("400", "401", "403", "404", "429", "503")},
-    "rs.booking.request.v1 (type=GET_BOOKING) -> rs.booking.response.v1 (type=GET_BOOKING_RESULT)", "PP-MONEY-M03; CP-MONEY-U02")}
-
-pp_paths["/customers/{customerId}/bookings"] = {"get": op(
-    "listCustomerBookings", "PP-OP-08", "List customer bookings", "Data for CP's three booking groups (CP-BOOK-S02, Decision D-09). "
-    "An unknown customer returns 200 with an empty list. Optional orderId is an exact CP-order lookup for reconciling an ambiguous create timeout.", "Bookings", "booking:read",
-    [path_param("customerId", "CP customer ID"),
-     {"name": "orderId", "in": "query", "required": False, "description": "Exact original CP order ID; a committed matching booking is returned even after quote/cache expiry.", "schema": uuid()},
-     {"name": "status", "in": "query", "required": False, "style": "form", "explode": True, "schema": arr(ref("BookingStatus"))},
-     {"name": "stayFrom", "in": "query", "required": False, "description": "Filter on checkInDate", "schema": date()},
-     {"name": "stayTo", "in": "query", "required": False, "description": "Filter on checkInDate", "schema": date()},
-     {"name": "sort", "in": "query", "required": False, "schema": enum(["CHECK_IN_DESC", "CREATED_DESC"], "Sort order")},
-     P("Limit"), P("Cursor")], None,
-    {**ok("Bookings.", ref("BookingListResponse"), {"default": ex({"items": [CONFIRMED], "pageInfo": {"limit": 10, "hasMore": False}})}),
-     **std_errors("401", "403", "429", "503"),
-     "400": err_resp("Invalid fields or cursor.",
-                     {"validation": ex(err("VALIDATION_ERROR", "Invalid status, dates or page size.")),
-                      "cursor": ex(err("INVALID_CURSOR", "The cursor is invalid or has expired. Restart the list."))})},
-    "rs.booking.request.v1 (type=LIST_BOOKINGS) -> rs.booking.response.v1 (type=LIST_BOOKINGS_RESULT)", "CP-BOOK-S02")}
-
-pp_paths["/bookings/{bookingId}/cancellations"] = {"post": op(
-    "cancelBookingByCustomer", "PP-OP-09", "Cancel booking (customer)",
-    "Cancels the booking, releases the rooms immediately and starts the money return (Medium payout, Ultimo refund). "
-    "The final return outcome arrives later as a RETURN_PAYMENT_UPDATED event (PP-OP-11).", "Bookings", "booking:write",
-    [path_param("bookingId", "Booking ID"), P("IdempotencyKey")],
-    body(ref("CancelBookingRequest"), {"default": ex({"customerId": IDS["customer"], "reason": "Change of travel plans"})}),
-    {**ok("Booking cancelled.", ref("BookingSummary"), {"default": ex(CANCELLED)}),
-     **std_errors("400", "401", "403", "404", "429", "503"),
-     "409": err_resp("Booking already final, cancellation window closed (Decision D-08), or Idempotency-Key reused with a different body.",
-                     {"state": ex(err("STATE_CONFLICT", "The booking is already CANCELLED.")),
-                      "window": ex(err("CANCELLATION_WINDOW_CLOSED", "Customers can cancel only before the check-in date.")),
-                      "idempotency": ex(err("IDEMPOTENCY_CONFLICT", "This Idempotency-Key was already used with a different request body."))})},
-    "rs.booking.request.v1 (type=CANCEL_BOOKING, key bookingId) -> rs.booking.response.v1 (type=CANCEL_BOOKING_RESULT)",
-    "PP-BOOK-S02, PP-MONEY-S01, M02; CP-MONEY-M03, U03")}
-
-pp_paths["/bookings/{bookingId}/review-eligibility"] = {"get": op(
-    "getReviewEligibility", "PP-OP-10", "Get review eligibility",
-    "Whether the customer may review the provider for this booking: status CONFIRMED or COMPLETED, owned by the customer, and today on or after "
-    "the first day of the stay (Decision D-10).", "Bookings", "booking:read",
-    [path_param("bookingId", "Booking ID"), cust_q], None,
-    {**ok("Eligibility.", ref("ReviewEligibility"), {"beforeStay": ex(ELIG, "Pre-stay request is not eligible")}),
-     **std_errors("400", "401", "403", "404", "429", "503")},
-    "rs.booking.request.v1 (type=GET_ELIGIBILITY) -> rs.booking.response.v1 (type=GET_ELIGIBILITY_RESULT)",
-    "PP-BOOK-S01, PP-RATING-S01; CP-RATING-S01")}
-
-pp_paths["/event-suggestions"] = {"post": op(
-    "requestEventSuggestions", "PP-OP-12", "Request event suggestions",
-    "Returns the two most highly rated providers in the city of a favorited event (Decision D-12). Simplex binding. "
-    "At Medium the same bodies travel over STOMP/WebSocket (see PP-06 markdown); at Ultimo PP-OP-13 replaces this.",
-    "Regional events", "event-suggestion:write", None,
-    body(ref("EventSuggestionRequest"), {"default": ex(EVSUG_REQ)}),
-    {**ok("Suggestions.", ref("EventSuggestionResponse"), {"default": ex(EVSUG_RESP)}), **std_errors("400", "401", "403", "429", "503")},
-    None, "PP-EVENT-S01, S02, M01; CP-EVENT-M02, M03")}
-
-pp_doc = {
-    "openapi": "3.0.3",
-    "info": info("RoomScanner Provider Portal - Partner API", """
-REST API that the **Provider Portal (PP)** (*Microservices architecture*, `BE-U01` to `BE-U09`) provides to the **Customer Portal (CP)** (*Modular Monolith architecture*, `BE-M01` to `BE-M08`).
-This file is the machine-readable form of `provider-portal/PP-01` to `PP-06` in the squad API contract; the markdown
-documents remain the source for business rules (`common/03-agreed-decisions.md`).
-
-* Simplex: REST, a standalone mock of the partner is allowed (INT-S01, INT-S02).
-* Medium: REST against the real partner with partner authentication (INT-M01 to INT-M03).
-* Ultimo: the same payloads are exchanged over Kafka (see `specs/asyncapi/roomscanner-kafka.yaml`).
-
-PP pushes booking status changes to CP through CP's webhook (`POST /booking-events` in the Customer Portal specification) at Simplex and Medium,
-and through the `rs.booking.events.v1` topic at Ultimo.
-"""),
-    "servers": servers(8080, "pp-gateway", "Deployed (PP Microservices via PP API Gateway + Service Discovery on Machine 4)"),
-    "tags": [
-        {"name": "Partner authentication", "description": "Client-credentials token for partner calls (INT-M03)"},
-        {"name": "Search and catalogue", "description": "PP-01: authoritative search and room catalogue"},
-        {"name": "Pricing and discounts", "description": "PP-02: Premium discount pricing and inventory hold"},
-        {"name": "Bookings", "description": "PP-03: reservations (primary resource)"},
-        {"name": "Regional events", "description": "PP-06: event suggestions"},
-    ],
-    "paths": pp_paths,
-    "components": {"parameters": COMMON_PARAMS, "responses": STD_RESPONSES, "securitySchemes": security_schemes(PP_SCOPES), "schemas": {}},
-}
-
-# ---------------------------------------------------------------- CP OpenAPI
-CP_SCOPES = {"rating:read": "CP-OP-01", "membership:read": "CP-OP-02", "order:write": "CP-OP-03", "booking-event:write": "CP-OP-04"}
-cp_paths = {"/auth/token": token_op(TOKEN_REQ_PP, TOKEN_RESP(["rating:read", "membership:read"]))}
-cp_paths["/providers/{providerId}/rating-statistics"] = {"get": op(
-    "getRatingStatistics", "CP-OP-01", "Get rating statistics",
-    "Provider-level statistics calculated by CP. On demand only; no rating-change push. A provider with no reviews returns 200 with totalReviews 0. "
-    "CP routes the request to the single shard holding the provider's reviews (CP-RATING-U02).", "Ratings", "rating:read",
-    [path_param("providerId", "Accommodation provider ID"),
-     {"name": "include", "in": "query", "required": False, "style": "form", "explode": True, "schema": arr(ref("StatisticsScope"))},
-     {"name": "commentsLimit", "in": "query", "required": False, "schema": i(minimum=1, maximum=50, default=10)},
-     {"name": "commentsCursor", "in": "query", "required": False, "schema": s()}], None,
-    {**ok("Statistics.", ref("RatingStatistics"), {"default": ex(STATS)}), **std_errors("400", "401", "403", "429", "503")},
-    "rs.rating-stats.request.v1 (type=GET_RATING_STATISTICS) -> rs.rating-stats.response.v1 (type=GET_RATING_STATISTICS_RESULT)",
-    "PP-RATING-S01, M01, U01, U02; CP-RATING-M03, U01, U02")}
-cp_paths["/customers/{customerId}/membership"] = {"get": op(
-    "getCustomerMembership", "CP-OP-02", "Get customer membership", "Current membership of a customer. PP fails closed: no discount without verification.",
-    "Membership", "membership:read", [path_param("customerId", "CP customer ID")], None,
-    {**ok("Membership.", ref("Membership"), {"default": ex(MEMBER)}), **std_errors("400", "401", "403", "404", "429", "503")},
-    "rs.membership.request.v1 (type=GET_MEMBERSHIP) -> rs.membership.response.v1 (type=GET_MEMBERSHIP_RESULT)", "PP-DISCOUNT-S02")}
-cp_paths["/orders/{orderId}"] = {"patch": op(
-    "updateSimulatedOrder", "CP-OP-03", "Complete or cancel simulated order", "Simplex only. PP completes or cancels the simulated order issued by CP. "
-    "ISSUED may become COMPLETED or CANCELLED; COMPLETED may become CANCELLED for a subsequent booking cancellation. "
-    "A matching repeat is idempotent; CANCELLED cannot become COMPLETED and the booking binding cannot change.",
-    "Orders", "order:write", [path_param("orderId", "CP order ID"), P("IdempotencyKey")],
-    body(ref("UpdateOrderRequest"), {"complete": ex({"action": "COMPLETE", "bookingId": IDS["booking"]})}),
-    {**ok("Order updated.", ref("Order"), {"default": ex({"orderId": IDS["order"], "status": "COMPLETED", "bookingId": IDS["booking"], "updatedAt": "2026-12-01T09:15:41Z"})}),
-     **std_errors("400", "401", "403", "404", "429", "503"),
-     "409": err_resp("Order state or idempotency conflict.",
-                     {"state": ex(err("STATE_CONFLICT", "The order is already CANCELLED.")),
-                      "idempotency": ex(err("IDEMPOTENCY_CONFLICT", "This Idempotency-Key was already used with a different request body."))})},
-    None, "PP-MONEY-S01; CP-MONEY-S01")}
-cp_paths["/booking-events"] = {"post": op(
-    "receiveBookingEvent", "CP-OP-04", "Receive booking status event (webhook)",
-    "Webhook that PP calls for every booking transition (PP-OP-11). CP acknowledges within 5 s and does email and socket work asynchronously. "
-    "CP de-duplicates on eventId. The X-RS-Signature header carries t=<unixSeconds>,v1=HMAC-SHA256(secret, t + '.' + rawBody); "
-    "requests older than 300 s are rejected.", "Booking events", "booking-event:write", None,
-    body(ref("BookingStatusEvent"), {"confirmed": ex(dict(BOOKING_EVENT, booking=dict(CONFIRMED, payment={
-        "mode": "DIRECT", "orderId": IDS["order"], "originalPaymentReference": "PAYPAL-CAPTURE-7XK12345AB",
-        "returnPaymentStatus": "NOT_REQUIRED",
-    })), "Booking confirmed after direct payment")}),
-    {**ok("Event accepted.", ref("BookingEventAck"), {"default": ex({"eventId": BOOKING_EVENT["eventId"], "accepted": True, "duplicate": False})}),
-     **std_errors("400", "401", "403", "429", "503")},
-    "replaced by rs.booking.events.v1 (PP -> CP)", "PP-MONEY-S01, M03; CP-MONEY-S01, M02",
-    security=[{"partnerBearer": [], "webhookSignature": []}])}
-
-cp_doc = {
-    "openapi": "3.0.3",
-    "info": info("RoomScanner Customer Portal - Partner API", """
-REST API that the **Customer Portal (CP)** (*Modular Monolith architecture*, `BE-M01` to `BE-M08`) provides to the **Provider Portal (PP)** (*Microservices architecture*, `BE-U01` to `BE-U09`).
-This file is the machine-readable form of `customer-portal/CP-01` to `CP-04` (indexed in `customer-portal/CP-services-required-by-PP.md`). CP owns these operations and has reviewed and confirmed this specification.
-Within CP's Modular Monolith, `PartnerIntegrationModule` dispatches requests in-process via external service interfaces (`IRatingExternalService`, `IEventExternalService`, `IBookingExternalService`).
-At Ultimo the same payloads are exchanged over Kafka (see `specs/asyncapi/roomscanner-kafka.yaml`), with a second instance of the CP modular monolith whose rating consumer also joins group `cp-rating-service`.
-"""),
-    "servers": servers(9080, "cp-api", "Deployed (CP Modular Monolith, single deployable; no API Gateway; served by PartnerIntegrationModule)"),
-    "tags": [
-        {"name": "Partner authentication", "description": "Client-credentials token for partner calls (INT-M03)"},
-        {"name": "Ratings", "description": "CP-owned review statistics"},
-        {"name": "Membership", "description": "Customer Premium membership"},
-        {"name": "Orders", "description": "Simplex simulated payment orders"},
-        {"name": "Booking events", "description": "Webhook receiving PP booking status events"},
-    ],
-    "paths": cp_paths,
-    "components": {"parameters": COMMON_PARAMS, "responses": STD_RESPONSES, "schemas": {},
-                   "securitySchemes": {**security_schemes(CP_SCOPES),
-                                       "webhookSignature": {"type": "apiKey", "in": "header", "name": "X-RS-Signature",
-                                                            "description": "HMAC-SHA256 webhook signature (01-conventions.md Section 4.3)"}}},
-}
-
-for d in (pp_doc, cp_doc):
-    prune_schemas(d)
-    # drop unused parameters
-    text = json.dumps(d["paths"])
-    d["components"]["parameters"] = {k: v for k, v in d["components"]["parameters"].items() if f"#/components/parameters/{k}" in text}
 
 
 # ---------------------------------------------------------------- AsyncAPI 3.0 (Provider Portal view)
@@ -1483,6 +1038,66 @@ _more("BookingStatusEvent", [
     }, correlation=IDS["booking"], mid="11112222-0000-4000-8000-0000000000e8", ts="2026-12-03T05:01:00Z")),
 ])
 
+# One ERROR example per documented error code (TW-U04). requestId and causationId point at the request example.
+def _err(type_, code, http, msg, details=None, **extra):
+    request = _request_examples[type_.removesuffix("_RESULT")]
+    k = next(_n)
+    ts = (datetime.fromisoformat(request["timestamp"].replace("Z", "+00:00")) + timedelta(seconds=1)).isoformat().replace("+00:00", "Z")
+    error = {"code": code, "httpStatus": http, "message": msg}
+    if details:
+        error["details"] = details
+    error.update(extra)
+    error.update({"requestId": request["messageId"], "timestamp": ts})
+    source = "CP" if request["source"] == "PP" else "PP"
+    return env_example(type_, source, {"error": error}, status="ERROR",
+                       mid=f"6b0e2a71-0000-4000-8000-00000000{k:04x}", ts=ts)
+
+
+QTY = [{"field": "quantity", "issue": "must be <= adults + children"}]
+_more("SearchResponse", [
+    ("cityOutsideSubregion", _err("SEARCH_PROVIDERS_RESULT", "CITY_OUTSIDE_SUBREGION", 400, "Paris is not served by this squad.")),
+    ("invalidCursor", _err("SEARCH_PROVIDERS_RESULT", "INVALID_CURSOR", 400, "The cursor is invalid or has expired. Restart the search.")),
+    ("searchUnavailable", _err("SEARCH_PROVIDERS_RESULT", "SERVICE_UNAVAILABLE", 503, "The search shard is temporarily unavailable.")),
+    ("branchNotFound", _err("GET_BRANCH_RESULT", "RESOURCE_NOT_FOUND", 404, "The branch does not exist or has been archived.")),
+    ("listRoomsValidation", _err("LIST_ROOMS_RESULT", "VALIDATION_ERROR", 400, "The request contains invalid fields.", [{"field": "rooms", "issue": "must be at least 1"}])),
+    ("roomNotFound", _err("GET_ROOM_RESULT", "RESOURCE_NOT_FOUND", 404, "The room does not exist or has been archived.")),
+])
+_more("BookingResponse", [
+    ("quoteInsufficient", _err("CREATE_QUOTE_RESULT", "INSUFFICIENT_AVAILABILITY", 409, "Only 1 room is available for these dates.", availableQuantity=1)),
+    ("quoteIdempotencyConflict", _err("CREATE_QUOTE_RESULT", "IDEMPOTENCY_CONFLICT", 409, "This idempotencyKey was already used with a different payload.")),
+    ("quoteQuantity", _err("CREATE_QUOTE_RESULT", "BOOKING_QUANTITY_EXCEEDS_GUESTS", 422, "Requested room quantity (4) must not exceed adults + children (3).", QTY)),
+    ("quoteOccupancy", _err("CREATE_QUOTE_RESULT", "OCCUPANCY_EXCEEDED", 422, "5 guests exceed the capacity of 2 rooms x 2 guests.")),
+    ("quoteMembershipUnavailable", _err("CREATE_QUOTE_RESULT", "MEMBERSHIP_VERIFICATION_UNAVAILABLE", 503, "Premium membership could not be verified. Retry or quote as Standard.")),
+    ("eligibilityChanged", _err("CREATE_BOOKING_RESULT", "MEMBERSHIP_ELIGIBILITY_CHANGED", 409, "Premium eligibility changed before booking creation. Request a new quote.", refundRequiredByPayer=True)),
+    ("mediumRefundedByProvider", _err("CREATE_BOOKING_RESULT", "QUOTE_EXPIRED", 409, "The price quote has expired. Your PayPal payment has been refunded by the provider. Request a new quote.",
+                                      refundRequiredByPayer=False, refundIssuedByBeneficiary=True, returnPaymentReference="PAYPAL-REFUND-TEST", returnPaymentStatus="SUCCEEDED")),
+    ("quoteMismatch", _err("CREATE_BOOKING_RESULT", "QUOTE_MISMATCH", 409, "The booking dates do not match the quote. Request a new quote.", refundRequiredByPayer=True)),
+    ("bookingInsufficient", _err("CREATE_BOOKING_RESULT", "INSUFFICIENT_AVAILABILITY", 409, "The held rooms are no longer available.", refundRequiredByPayer=True)),
+    ("paymentBound", _err("CREATE_BOOKING_RESULT", "PAYMENT_ALREADY_BOUND", 409, "The payment is already bound to a booking. Reconcile the CP order; do not refund it automatically.", refundRequiredByPayer=False)),
+    ("orderBound", _err("CREATE_BOOKING_RESULT", "ORDER_ALREADY_BOUND", 409, "This CP order is already bound to a booking. Reconcile it with PP-OP-08 (orderId).", refundRequiredByPayer=False)),
+    ("quoteConsumed", _err("CREATE_BOOKING_RESULT", "QUOTE_ALREADY_CONSUMED", 409, "This quote was already used by another booking.", refundRequiredByPayer=False)),
+    ("bookingIdempotencyConflict", _err("CREATE_BOOKING_RESULT", "IDEMPOTENCY_CONFLICT", 409, "This idempotencyKey was used with a different payload.", refundRequiredByPayer=False)),
+    ("bookingQuantity", _err("CREATE_BOOKING_RESULT", "BOOKING_QUANTITY_EXCEEDS_GUESTS", 422, "Requested room quantity (4) must not exceed adults + children (3).", QTY, refundRequiredByPayer=True)),
+    ("bookingOccupancy", _err("CREATE_BOOKING_RESULT", "OCCUPANCY_EXCEEDED", 422, "5 guests exceed the capacity of 2 rooms x 2 guests.", refundRequiredByPayer=True)),
+    ("paymentNotCaptured", _err("CREATE_BOOKING_RESULT", "PAYMENT_NOT_CAPTURED", 422, "PaymentIntent pi_3QAbCdTEST0001 has no successful capture to return.", refundRequiredByPayer=False)),
+    ("paymentReferenceMismatch", _err("CREATE_BOOKING_RESULT", "PAYMENT_REFERENCE_MISMATCH", 422, "chargeReference does not belong to the submitted PaymentIntent.", refundRequiredByPayer=False)),
+    ("paymentAmountMismatch", _err("CREATE_BOOKING_RESULT", "PAYMENT_AMOUNT_MISMATCH", 422, "Paid amount 12000 does not equal the quote total 12750.", refundRequiredByPayer=True)),
+    ("bookingUnavailable", _err("CREATE_BOOKING_RESULT", "SERVICE_UNAVAILABLE", 503, "The booking service is temporarily unavailable. Resend with the same idempotencyKey.", refundRequiredByPayer=False)),
+    ("bookingMembershipUnavailable", _err("CREATE_BOOKING_RESULT", "MEMBERSHIP_VERIFICATION_UNAVAILABLE", 503, "Premium membership could not be verified. Resend with the same idempotencyKey.", refundRequiredByPayer=False)),
+    ("bookingNotFound", _err("GET_BOOKING_RESULT", "RESOURCE_NOT_FOUND", 404, "The booking does not exist.")),
+    ("listInvalidCursor", _err("LIST_BOOKINGS_RESULT", "INVALID_CURSOR", 400, "The cursor is invalid or has expired. Restart the list.")),
+    ("cancelStateConflict", _err("CANCEL_BOOKING_RESULT", "STATE_CONFLICT", 409, "The booking is already CANCELLED.")),
+    ("cancelWindowClosed", _err("CANCEL_BOOKING_RESULT", "CANCELLATION_WINDOW_CLOSED", 409, "Customers can cancel only before the check-in date.")),
+    ("cancelIdempotencyConflict", _err("CANCEL_BOOKING_RESULT", "IDEMPOTENCY_CONFLICT", 409, "This idempotencyKey was already used with a different payload.")),
+    ("eligibilityNotFound", _err("GET_ELIGIBILITY_RESULT", "RESOURCE_NOT_FOUND", 404, "The booking does not exist.")),
+])
+_more("RatingStatisticsResponse", [
+    ("shardUnavailable", _err("GET_RATING_STATISTICS_RESULT", "SERVICE_UNAVAILABLE", 503, "Rating statistics shard is temporarily unavailable.")),
+])
+_more("MembershipResponse", [
+    ("customerNotFound", _err("GET_MEMBERSHIP_RESULT", "RESOURCE_NOT_FOUND", 404, "Customer 7d1e2f30-0000-4000-8000-000000000901 was not found.")),
+])
+
 TOPICS = [  # key, address, created by, producer->consumer, messages
     ("searchRequest", "rs.search.request.v1", "PP", "CP -> PP", ["SearchRequest"]),
     ("searchResponse", "rs.search.response.v1", "PP", "PP -> CP", ["SearchResponse"]),
@@ -1537,7 +1152,7 @@ async_doc = {
         "title": "RoomScanner Squad - Kafka Integration (PP Microservices <-> CP Modular Monolith)",
         "version": VERSION,
         "description": (
-            "Kafka bindings of the squad API contract at Ultimo (INT-U01 to INT-U03). Provider Portal (PP) runs a Microservices "
+            "The squad API contract between Provider Portal and Customer Portal. Kafka is the only CP <-> PP transport (INT-U01 to INT-U03). Provider Portal (PP) runs a Microservices "
             "architecture (BE-U01 to BE-U09), while Customer Portal (CP) runs a Modular Monolith architecture (BE-M01 to BE-M08) "
             "via PartnerIntegrationModule. Operations are described from the Provider Portal's point of view: `receive` operations "
             "are served by PP, `send` operations are produced by PP. The Customer Portal performs the mirror operation on each channel.\n\n"
@@ -1580,8 +1195,6 @@ Dumper.ignore_aliases = lambda *a: True
 
 HEADER = "# Generated by tools/generate_specs.py from the shared schema set. Keep it consistent with the markdown contract;\n# change the generator and regenerate rather than editing this file by hand.\n"
 out = {
-    ROOT / "specs/openapi/provider-portal-partner-api.yaml": pp_doc,
-    ROOT / "specs/openapi/customer-portal-partner-api.yaml": cp_doc,
     ROOT / "specs/asyncapi/roomscanner-kafka.yaml": async_doc,
 }
 for path, doc in out.items():

@@ -5,27 +5,19 @@
 Neither team controls the whole money lifecycle (CP-MONEY-M02(S)): **CP initiates and captures**, and **PP approves, releases and returns**. Gateway keys are per subsystem. Sandbox credentials live in each team's `.env` and are never committed.
 
 > **CP Customer-Facing Endpoint Mapping (`BookingModule`):**
-> 1. `POST /api/v1/customer/bookings/quotes` -> calls `PP-OP-05 CreatePriceQuote` (`quoteId`, `priceBreakdown.total`, `payee`).
+> 1. `POST /api/v1/customer/bookings/quotes` -> sends `PP-OP-05 CreatePriceQuote` (`quoteId`, `priceBreakdown.total`, `payee`).
 > 2. `POST /api/v1/customer/payments/authorize` -> Step 1 Authorize (Stripe `PaymentIntent.create(capture_method=manual)` / PayPal order creation).
 > 3. `POST /api/v1/customer/payments/capture` -> captures on the squad platform (`CAPTURED_HELD`) or directly for the provider (`CAPTURED`).
-> 4. `POST /api/v1/customer/bookings` -> calls `PP-OP-06 CreateBooking`. For rejected captures, follow [D-14](../common/03-agreed-decisions.md#d-14-booking-rejected-after-payment-was-captured). A timeout is not permission to refund.
-> 5. `POST /api/v1/customer/bookings/{bookingId}/cancel` → calls `PP-OP-09 CancelBookingByCustomer` (triggers PP Step 5 Refund / PayPal Payout).
+> 4. `POST /api/v1/customer/bookings` -> sends `PP-OP-06 CreateBooking`. For rejected captures, follow [D-14](../common/03-agreed-decisions.md#d-14-booking-rejected-after-payment-was-captured). A timeout is not permission to refund.
+> 5. `POST /api/v1/customer/bookings/{bookingId}/cancel` → sends `PP-OP-09 CancelBookingByCustomer` (triggers PP Step 5 Refund / PayPal Payout).
 
 For paid checkout, CP reuses the existing order and gateway payment for the quote. Use separate stable gateway request IDs for creation and capture. If a response is lost, reconcile the original operation before retrying. Do not start a new payment for an unresolved checkout. See [D-14](../common/03-agreed-decisions.md#d-14-booking-rejected-after-payment-was-captured) for a separate capture on the same quote.
 
-## 1. Simplex: simulated order (no third-party provider)
+The CP endpoints above are CP's own frontend-facing REST API. Every exchange with PP in this file travels over Kafka (`rs.booking.*`). Calls to PayPal and Stripe are external gateway APIs, not CP↔PP messages.
 
-```
-CP                                   PP                                   CP
-│ 1 create simulated order o-…        │                                    │
-│ 2 PP-OP-05 quote ─────────────────► │                                    │
-│ 3 PP-OP-06 booking (SIMULATED) ───► │ reserve, PENDING_APPROVAL          │
-│                                     │ 4 receptionist approves / cancels  │
-│                                     │ 5 CP-OP-03 PATCH order COMPLETE/CANCEL ─► mark order
-│                                     │ 6 PP-OP-11 BOOKING_CONFIRMED/CANCELLED ─► email + UI
-```
+The Simplex simulated order (no gateway) is not used by this squad and has no Kafka binding.
 
-## 2. Medium: direct customer-to-provider payment + separate return payout (PayPal Sandbox)
+## 1. Medium: direct customer-to-provider payment + separate return payout (PayPal Sandbox)
 
 | Step | Actor | Operation | Gateway call | Contract field |
 |---|---|---|---|---|
@@ -41,7 +33,7 @@ CP                                   PP                                   CP
 
 For a **cancelled booking**, the original capture is **never** refunded through the refund API at Medium (PP-MONEY-M02, D-13); the return is the separate payout in step 7. Both references are preserved. Step 5a is the only Medium refund, and it applies only when no booking was ever created.
 
-## 3. Ultimo: escrow (Stripe Sandbox, Connect "separate charges and transfers")
+## 2. Ultimo: escrow (Stripe Sandbox, Connect "separate charges and transfers")
 
 The five escrow operations required by PP-MONEY-U01 / CP-MONEY-U04:
 
@@ -74,7 +66,7 @@ If the existing records and gateway cannot establish the outcome and a safe retr
 
 This sandbox design uses [Stripe separate charges and transfers](https://docs.stripe.com/connect/separate-charges-and-transfers): platform charges and connected-account transfers are separate objects, and refunding a charge does not itself recover the associated transfer. The contract therefore records both the transfer recovery and the customer refund.
 
-## 4. Who displays what
+## 3. Who displays what
 
 | Outcome | CP shows the customer | PP shows the receptionist |
 |---|---|---|

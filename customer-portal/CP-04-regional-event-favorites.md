@@ -1,13 +1,13 @@
 # CP-04: Regional Event Favorites (provided by CP)
 
-**Owner:** Customer Portal · **Consumer:** Provider Portal · **Transport:** Kafka (Ultimo)
+**Owner:** Customer Portal · **Consumer:** Provider Portal · **Transport:** Kafka `rs.event.favorite.v1` (CP → PP, one-way)
 **SRS:** CP-EVENT-U01, U02, U03 · PP-EVENT-U02 · **Decision:** D-12
 
 Customer Portal (`EventModule` + `PartnerIntegrationModule`) is the authoritative owner of regional tourist events and customer favorites. CP creates **both** `rs.event.favorite.v1` and `rs.event.notification.v1` (`CP-EVENT-U01`).
 
 ---
 
-## CP-OP-05 EventFavoriteChanged (Ultimo, Kafka)
+## CP-OP-05 EventFavoriteChanged
 
 - **Topic:** `rs.event.favorite.v1` (**created by CP**), partition key `eventId`
 - **Envelope:** `common/04-kafka.md` §1 (one-way event: `traceId` required; no `replyTo`, `attempt`, `deadline` or `status`). `correlationId` = `favoriteId` for `FAVORITE_*`, `eventId` for `EVENT_*`.
@@ -23,7 +23,7 @@ Customer Portal (`EventModule` + `PartnerIntegrationModule`) is the authoritativ
 | `event` | EventInfo | yes | Current event data including `searchRoute` |
 
 ### Rules
-- CP admins create events only in cities PP serves (`VN`, `SG`), using PP's city naming (`EventInfo.city`, case-insensitive). CP therefore never sends PP an out-of-region event in `CP-OP-05` or `PP-OP-12`; PP needs no extra error for this.
+- CP admins create events only in cities PP serves (`VN`, `SG`), using PP's city naming (`EventInfo.city`, case-insensitive). CP therefore never sends PP an out-of-region event in `CP-OP-05`; PP needs no extra error for this.
 - CP sends `FAVORITE_ADDED` **only** for customers who hold an `ACTIVE` `PREMIUM` membership at favorite time (`CP-EVENT-M01`).
 - CP sends `FAVORITE_REMOVED` whenever a customer unfavorites an event (`DELETE /api/v1/customer/events/{eventId}/favorite`), **whatever their current membership**, so PP cancels any pending 2-month scheduled notification. An expired member's favorite must still cancel its schedule.
 - CP sends `EVENT_DATES_CHANGED` only when an admin edits `startDate` or `endDate` (`PUT /api/v1/customer/admin/events/{eventId}`). Other metadata edits are not sent (`D-12`).

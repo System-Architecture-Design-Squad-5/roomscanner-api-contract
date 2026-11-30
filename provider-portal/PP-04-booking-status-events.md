@@ -9,8 +9,8 @@
 
 | Binding | Value |
 |---|---|
-| Simplex / Medium | PP calls CP's webhook **CP-OP-04** `POST {CP}/api/v1/partner/booking-events` (scope `booking-event:write`, `X-RS-Signature`) |
-| Ultimo | PP produces to `rs.booking.events.v1` (key `bookingId`, consumer group `cp-booking-events`) |
+| Kafka | PP produces to `rs.booking.events.v1` (key `bookingId`); CP consumes in group `cp-booking-events` |
+| Direction | One-way event: no reply topic, no `replyTo` |
 
 CP turns these events into (a) the **confirmation/cancellation email** (`CP-MONEY-S01`, resolving the recipient email address from `booking.customerId` in CP's account shard) and (b) a **real-time in-app notification**, pushed over CP's own WebSocket to its frontend (`CP-MONEY-M02`).
 
@@ -34,7 +34,7 @@ CP turns these events into (a) the **confirmation/cancellation email** (`CP-MONE
 | emailData | object | for `BOOKING_CONFIRMED` / `BOOKING_CANCELLED` | Content for CP's email: `{ bookingCode, providerName, branchName, branchAddress, branchPhone, roomName, checkInDate, checkOutDate, checkInTime, quantity, adults, children, total }` |
 | message | string | no | Short receptionist note shown to the customer, e.g. a rejection reason |
 
-For escrow, PP attempts the transfer before publishing `BOOKING_CONFIRMED`. The event reports `RELEASED`, `RELEASE_FAILED`, or `RELEASE_PENDING`. Publish `ESCROW_RELEASE_UPDATED` after the confirmation in booking sequence order. If cancellation wins before confirmation is queued, do not publish a confirmation or a late release update. Report the payment outcome through cancellation and return-payment events. CP sends one confirmation email per confirmation event. See [PP-05](PP-05-payment-flows.md#3-ultimo-escrow-stripe-sandbox-connect-separate-charges-and-transfers).
+For escrow, PP attempts the transfer before publishing `BOOKING_CONFIRMED`. The event reports `RELEASED`, `RELEASE_FAILED`, or `RELEASE_PENDING`. Publish `ESCROW_RELEASE_UPDATED` after the confirmation in booking sequence order. If cancellation wins before confirmation is queued, do not publish a confirmation or a late release update. Report the payment outcome through cancellation and return-payment events. CP sends one confirmation email per confirmation event. See [PP-05](PP-05-payment-flows.md#2-ultimo-escrow-stripe-sandbox-connect-separate-charges-and-transfers).
 
 `RETURN_PAYMENT_UPDATED` also carries transfer reversal changes after cancellation. Keep `releaseReference`, reversal status and reference or failure cause, and return status and reference separate. A successful reversal is not a successful customer refund.
 
@@ -120,7 +120,7 @@ The [AsyncAPI examples](../specs/asyncapi/roomscanner-kafka.yaml) show `escrowRe
 ```
 *(The `booking` objects, and the `emailData` of the `BOOKING_CANCELLED` example, are abridged above for readability. Real events always carry the full `BookingSummary`, and `BOOKING_CONFIRMED` / `BOOKING_CANCELLED` always carry `emailData`.)*
 
-### Kafka envelope (Ultimo)
+### Kafka envelope
 
 On `rs.booking.events.v1` the event above is the `payload` of the standard envelope. Events are one-way, so there is no `replyTo`; `correlationId` is the `bookingId`, which groups every event of one booking.
 
@@ -149,17 +149,17 @@ On `rs.booking.events.v1` the event above is the `payload` of the standard envel
 The `booking` object is abridged here; see the full example above.
 
 ### Delivery guarantees
-| Concern | Webhook (Simplex/Medium) | Kafka (Ultimo) |
-|---|---|---|
-| Guarantee | At-least-once | At-least-once (`acks=all`, idempotent producer) |
-| Retry by PP | 6 attempts: 1 s, 5 s, 30 s, 2 min, 10 min, 1 h. Each event is written to a PP **outbox** table first (transactional outbox). | Outbox relay publishes. The broker handles redelivery. |
-| Success criterion | CP returns `2xx` within 5 s | Offset committed by CP after processing |
-| Ordering | Send in `sequence` order per booking. Wait for CP's `2xx` before sending the next event. | Send in `sequence` order per booking. Wait for Kafka's acknowledgement before sending the next event. |
-| Duplicates | CP ignores a repeated `eventId` (`200` with `"duplicate": true`) | CP ignores a repeated `eventId` |
-| Give-up | After the last attempt: marked `UNDELIVERED`, shown on the PP admin screen, re-sendable manually | DLQ `rs.booking.events.v1.dlq` |
+| Concern | Rule |
+|---|---|
+| Guarantee | At-least-once (`acks=all`, idempotent producer) |
+| Publishing | Each event is written to a PP **outbox** table first (transactional outbox); the outbox relay publishes it. |
+| Success criterion | Broker acknowledges the produce (PP side); CP commits its offset only after processing (CP side) |
+| Ordering | Send in `sequence` order per booking. Wait for Kafka's acknowledgement before sending the next event. |
+| Duplicates | CP ignores a repeated `eventId` |
+| Give-up | A message CP cannot process after 3 local retries goes to `rs.booking.events.v1.dlq` (`04-kafka.md` §4) |
 
 The relay claims only the earliest unacknowledged event for each `bookingId`. A second worker cannot skip a claimed event to send a later one. If an acknowledgement is lost, retry the same `eventId` before advancing. A failed send leaves later events for that booking queued until the earlier one is delivered. Kafka's partition key preserves send order. It does not sort events by `sequence`.
 
-CP saves the applied state and queues the confirmation email before acknowledging a webhook or committing a Kafka offset. If the relay loses the acknowledgement for confirmation event 2, it retries event 2 before sending release update 3. CP queues the confirmation email only once for that `eventId`.
+CP saves the applied state and queues the confirmation email before committing its Kafka offset. If the relay loses the acknowledgement for confirmation event 2, it retries event 2 before sending release update 3. CP queues the confirmation email only once for that `eventId`.
 
 If a confirmation lands in the Kafka dead-letter topic and is later replayed, do not roll back a newer booking snapshot. If the booking is still `CONFIRMED` and no email was queued for that `eventId`, queue it once. If the booking is cancelled, do not send a stale confirmation.

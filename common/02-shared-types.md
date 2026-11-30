@@ -50,7 +50,7 @@ Every operation references these types. Field types use JSON Schema names (`stri
 ### PaymentMode (selected by integration level)
 | Value | Level | Description |
 |---|---|---|
-| `SIMULATED` | Simplex | CP issues a simulated order. PP completes or cancels it (PP-MONEY-S01). |
+| `SIMULATED` | Simplex | Not used by this squad (no Kafka binding for the simulated order). Kept in the enum for schema compatibility. |
 | `DIRECT` | Medium | Direct customer-to-provider sandbox payment. The return is a separate provider payout (PP-MONEY-M01, M02). |
 | `ESCROW` | Ultimo (optional; M1 bonus) | Authorize → capture (held) → release on approval / refund on cancellation (PP-MONEY-U01). Replaces `DIRECT` only for the bookings that use it; `DIRECT` stays valid otherwise (D-07). |
 
@@ -297,7 +297,7 @@ The schemas enforce the payment-mode combinations: SIMULATED uses gateway `NONE`
 | status | MembershipStatus | yes | `ACTIVE`, `EXPIRED`, or `NONE` |
 | validFrom / validUntil | string | for `PREMIUM` | UTC timestamp; absent for `STANDARD`. `STANDARD` uses status `NONE`; `PREMIUM` uses `ACTIVE` or `EXPIRED`. |
 
-### EventInfo (owned by CP, sent in `CP-OP-05` and echoed in `PP-OP-12`, `PP-OP-13`)
+### EventInfo (owned by CP, sent in `CP-OP-05` and echoed in `PP-OP-13`)
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | eventId | string | yes | CP event UUID |
@@ -310,7 +310,7 @@ The schemas enforce the payment-mode combinations: SIMULATED uses gateway `NONE`
 | startDate / endDate | string (date) | yes | Local to the event's time zone |
 | searchRoute | string | yes | CP frontend route opening the pre-filtered city search (`CP-EVENT-M03`) |
 
-### EventSuggestion (returned by PP in `PP-OP-12` and `PP-OP-13`)
+### EventSuggestion (published by PP in `PP-OP-13`)
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | rank | integer | yes | `1` or `2` |

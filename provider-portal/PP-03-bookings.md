@@ -1,7 +1,7 @@
 # PP-03: Reservations / Bookings (provided by PP)
 
 **Owner:** Provider Portal (authoritative, primary resource) · **Consumer:** Customer Portal
-**Scopes:** `booking:write`, `booking:read`
+**Transport:** Kafka `rs.booking.request.v1` → `rs.booking.response.v1` (CP produces as `cp-svc`, PP's `pp-booking-service` group serves as `pp-svc`)
 **SRS:** PP-BOOK-S01, S02, U01 · PP-MONEY-S01, M01, M02, M03, U01 · PP-ROOM-M02 · CP-BOOK-S01, S02 · CP-MONEY-S01, M01, M03, U01, U02, U03, U04 · CP-RATING-S01
 **Business rules:** D-05, D-06, D-08, D-09, D-10, D-14
 
@@ -15,7 +15,7 @@
                     │                                                            │
                     └── customer (PP-OP-09) or receptionist cancels ────────────┴──► CANCELLED  (rooms released, money returned)
 ```
-- **Only the receptionist** (the provider's single account, through the PP frontend) can approve. There is **no** partner API for approval (CP-MONEY-M02(S), PP-MONEY-S01).
+- **Only the receptionist** (the provider's single account, through the PP frontend) can approve. There is **no** partner message for approval (CP-MONEY-M02(S), PP-MONEY-S01).
 - Approval **never** charges the customer again (PP-MONEY-M01, U01).
 - Every transition emits a **BookingStatusEvent** (PP-OP-11).
 
@@ -25,11 +25,11 @@
 
 | Binding | Value |
 |---|---|
-| REST | `POST /api/v1/partner/bookings` (headers: `Idempotency-Key` **required**, `X-Correlation-Id`) |
 | Kafka | `rs.booking.request.v1` (`type=CREATE_BOOKING`, key `customerId`) → `rs.booking.response.v1` (`type=CREATE_BOOKING_RESULT`) |
-| Redundancy (PP-BOOK-U01) | Served by the primary or the redundant booking instance. With REST, the gateway + service discovery + circuit breaker reroute. With Kafka, the consumer group fails over. Requests are idempotent, so a retry after failover is safe. |
+| Write identity | Envelope `idempotencyKey` **required** |
+| Redundancy (PP-BOOK-U01) | Served by the primary or the redundant booking instance. Both join consumer group `pp-booking-service`, so Kafka moves partitions to the surviving instance. Requests are idempotent, so a resend after failover is safe. PP's own frontend reaches the same service through its gateway, service discovery and circuit breaker. |
 
-### Request
+### Request payload (`CREATE_BOOKING`)
 | Field | Type | Required | Level | Notes |
 |---|---|---|---|---|
 | quoteId | string | yes | S | From PP-OP-05. PP validates room, dates, quantity and total against it. |
@@ -44,17 +44,17 @@
 | specialRequest | string | no | S | ≤ 500 characters, shown to the receptionist |
 
 ### PP validation order
-1. Partner auth + scope → 401/403
+1. Envelope checks: producer principal is `cp-svc`, `type`/`replyTo` match, `deadline` not passed. Messages from any other principal never reach PP (broker ACLs).
 2. Schema → `400 VALIDATION_ERROR`
-3. Look up the durable idempotency record by authenticated partner, `CREATE_BOOKING` and the HTTP or Kafka idempotency key. Do this **before** checking quote expiry. Same key and normalized body: replay the recorded result. Different body: `409 IDEMPOTENCY_CONFLICT`. In flight or uncertain: retryable `503 SERVICE_UNAVAILABLE` with `refundRequiredByPayer=false`.
-4. Check the quote and its payment bindings before validating expiry. If the quote, order and payment match and the normalized request hash matches the original `IdempotencyRecord` for this partner and operation, replay the committed booking or recorded rejection even if the key or transport changed. If the original request is still in flight, return retryable `503` without authorizing a refund. If the input differs, return `409 QUOTE_ALREADY_CONSUMED`, `ORDER_ALREADY_BOUND` or `PAYMENT_ALREADY_BOUND`. Workflow archiving does not clear these bindings.
+3. Look up the durable idempotency record by authenticated partner, `CREATE_BOOKING` and the envelope `idempotencyKey`. Do this **before** checking quote expiry. Same key and normalized body: replay the recorded result. Different body: `409 IDEMPOTENCY_CONFLICT`. In flight or uncertain: retryable `503 SERVICE_UNAVAILABLE` with `refundRequiredByPayer=false`.
+4. Check the quote and its payment bindings before validating expiry. If the quote, order and payment match and the normalized request hash matches the original `IdempotencyRecord` for this partner and operation, replay the committed booking or recorded rejection even if the key changed. If the original request is still in flight, return retryable `503` without authorizing a refund. If the input differs, return `409 QUOTE_ALREADY_CONSUMED`, `ORDER_ALREADY_BOUND` or `PAYMENT_ALREADY_BOUND`. Workflow archiving does not clear these bindings.
 5. Validate `quantity ≤ adults + children`, occupancy, and the quote's customer, room, dates, quantity, adult/child counts and payment mode. The quote must be active, unconsumed and owned by `customer.customerId`. Failure → `422 BOOKING_QUANTITY_EXCEEDS_GUESTS`, `422 OCCUPANCY_EXCEEDED`, `409 QUOTE_EXPIRED` or `409 QUOTE_MISMATCH`.
-6. If the quote applied a Premium discount, call CP-OP-02 again and require active Premium at booking creation (D-06). Membership expiry/change → `409 MEMBERSHIP_ELIGIBILITY_CHANGED`; an unavailable membership service → retryable `503 MEMBERSHIP_VERIFICATION_UNAVAILABLE`. Never silently remove the discount or charge a supplement after capture. Terminal loss of eligibility requires a new quote, and compensation (by CP or, at Medium, by PP) only after rejection is durable (D-14).
+6. If the quote applied a Premium discount, send CP-OP-02 (`GET_MEMBERSHIP`) again and require active Premium at booking creation (D-06). Membership expiry/change → `409 MEMBERSHIP_ELIGIBILITY_CHANGED`; an unavailable membership service → retryable `503 MEMBERSHIP_VERIFICATION_UNAVAILABLE`. Never silently remove the discount or charge a supplement after capture. Terminal loss of eligibility requires a new quote, and compensation (by CP or, at Medium, by PP) only after rejection is durable (D-14).
 7. Require `payment.amount` (amount **and currency**) to equal the quote total. At Medium/Ultimo, verify the payment directly with the configured gateway. Bind gateway metadata to `quoteId`, `customerId` and CP `orderId`; verify captured amount/currency and that the payment has not been refunded or bound elsewhere. For DIRECT, verify the provider merchant as payee. For ESCROW, verify the shared squad platform owns the PaymentIntent, `chargeReference` is that intent's captured charge, and the intended connected provider matches the quote (PP-05). Failure → `422 PAYMENT_AMOUNT_MISMATCH`, `PAYMENT_REFERENCE_MISMATCH` or `PAYMENT_NOT_CAPTURED`. Never trust the submitted state alone.
 8. In the booking service's database, lock the quote and inventory rows. Recheck the bindings (step 4), expiry and capacity before converting the hold to a reservation. In that same transaction, consume the quote and save the `PENDING_APPROVAL` booking, discount snapshot, CP order and payment bindings, and idempotency outcome. If a unique-key conflict occurs, look up the winning record and apply step 4 instead of creating a second booking. Do not write to another service's tables in this transaction. If the hold or capacity is gone, return `409 INSUFFICIENT_AVAILABILITY`.
-9. Return the committed booking; creation is acknowledged by the response. Subsequent lifecycle transitions use the transactional outbox. Booking-service replicas use the same authoritative booking data and uniqueness constraints.
+9. Return the committed booking; creation is acknowledged by the `CREATE_BOOKING_RESULT` reply. Subsequent lifecycle transitions use the transactional outbox. Booking-service replicas use the same authoritative booking data and uniqueness constraints.
 
-**If booking creation fails after capture:** PP must verify that the payment and order are unbound and record a durable rejection before either team returns the money. [D-14](../common/03-agreed-decisions.md#d-14-booking-rejected-after-payment-was-captured) defines which team acts and how PP records the quote, order and payment so none can be reused. A schema or auth error, timeout, in-flight result or duplicate binding is not enough to authorize a refund. Retry an uncertain write with the original key or [look up the CP order](#pp-op-08-listcustomerbookings).
+**If booking creation fails after capture:** PP must verify that the payment and order are unbound and record a durable rejection before either team returns the money. [D-14](../common/03-agreed-decisions.md#d-14-booking-rejected-after-payment-was-captured) defines which team acts and how PP records the quote, order and payment so none can be reused. A schema error, timeout, in-flight result or duplicate binding is not enough to authorize a refund. Retry an uncertain write with the original key or [look up the CP order](#pp-op-08-listcustomerbookings).
 
 Only unused quote holds expire. `PENDING_APPROVAL` bookings do not expire automatically (`PP-BOOK-S02`).
 
@@ -64,7 +64,7 @@ Both replicas share `booking_db`. `Quote`, `Booking` and `Payment` are sharded b
 
 On a paid rejection, lock the quote and record the [D-14 outcome](../common/03-agreed-decisions.md#d-14-booking-rejected-after-payment-was-captured) before authorizing compensation. Verify the capture against the original quote and order. A different country or idempotency key does not make an unmatched capture safe to use. If PP cannot verify the binding, do not create a booking or authorize a refund. Reconcile the original checkout first.
 
-### Response `201`
+### Response payload (`CREATE_BOOKING_RESULT`, `status=OK`)
 `BookingSummary` (see `02-shared-types.md`), plus:
 
 | Field | Type | Notes |
@@ -73,7 +73,7 @@ On a paid rejection, lock the quote and record the [D-14 outcome](../common/03-a
 | receptionistContact | object | `{ branchName, branchPhone }`, the branch's **public** desk phone |
 
 ### Example: Ultimo escrow
-**Request**
+**Request payload**
 
 ```json
 {
@@ -111,7 +111,7 @@ On a paid rejection, lock the quote and record the [D-14 outcome](../common/03-a
   "specialRequest": "Late arrival around 22:00"
 }
 ```
-**Response `201`**
+**Response payload**
 
 ```json
 {
@@ -172,15 +172,16 @@ On a paid rejection, lock the quote and record the [D-14 outcome](../common/03-a
 }
 ```
 
-### Variants by level
+### Variants by payment mode
+`SIMULATED` (Simplex) is not used by this squad; it remains in the `PaymentMode` enum only for schema compatibility.
+
 | Level | `payment` sent by CP | What PP does |
 |---|---|---|
-| Simplex | `{ "mode": "SIMULATED", "gateway": "NONE", "orderId": "o-…", "state": "SIMULATED_ISSUED", "amount": {…} }` | Stores the booking. On receptionist approval or cancellation, PP **completes or cancels the simulated order** via CP-OP-03 (PP-MONEY-S01). |
 | Medium | `{ "mode": "DIRECT", "gateway": "PAYPAL_SANDBOX", "orderId": "o-…", "paymentReference": "<PayPal capture ID>", "state": "CAPTURED", ... }` | Verifies the capture landed in the provider's merchant account, then reserves. Approval makes no second charge. If the booking is terminally rejected, PP refunds the unbound capture itself (D-14). |
 | Ultimo | as in the example | Verifies the capture is held in the platform balance. On approval it releases the funds; on cancellation it refunds them (PP-05). |
 
-### Errors
-| HTTP | Code | What to do |
+### Errors (`status=ERROR`)
+| httpStatus | Code | What to do |
 |---|---|---|
 | 400 | `VALIDATION_ERROR` | A malformed request alone does not authorize compensation. |
 | 422 | `BOOKING_QUANTITY_EXCEEDS_GUESTS` / `OCCUPANCY_EXCEEDED` | Follow D-14 if PP verifies a captured, unbound payment and records a terminal rejection. |
@@ -190,8 +191,8 @@ On a paid rejection, lock the quote and record the [D-14 outcome](../common/03-a
 | 422 | `PAYMENT_REFERENCE_MISMATCH` / `PAYMENT_NOT_CAPTURED` | No refund authorization: PP could not verify a matching, successful capture. |
 | 409 | `INSUFFICIENT_AVAILABILITY` | Same D-14 rule. |
 | 409 | `IDEMPOTENCY_CONFLICT` | `refundRequiredByPayer=false`. The original request still stands. |
-| 503 | `SERVICE_UNAVAILABLE` / `MEMBERSHIP_VERIFICATION_UNAVAILABLE` | `refundRequiredByPayer=false`. Retry with the same idempotency key; the booking may already exist. |
-| 401 / 403 / 429 | `PARTNER_UNAUTHENTICATED` / `PARTNER_FORBIDDEN` / `RATE_LIMITED` | `refundRequiredByPayer=false`. Request not processed. Write limit: 30 requests per 60 s. |
+| 503 | `SERVICE_UNAVAILABLE` / `MEMBERSHIP_VERIFICATION_UNAVAILABLE` | `refundRequiredByPayer=false`. Resend with the same `idempotencyKey`; the booking may already exist. |
+| (no reply) | Timeout | Not a rejection. Resend per `04-kafka.md` §4, then reconcile with PP-OP-08 (`orderId`). Never refund on a timeout. |
 
 CP refunds only when PP returns `refundRequiredByPayer=true` for escrow. For direct payments, PP handles the return of an unbound capture and reports its outcome using the [D-14 fields](../common/03-agreed-decisions.md#d-14-booking-rejected-after-payment-was-captured).
 
@@ -201,19 +202,16 @@ CP refunds only when PP returns `refundRequiredByPayer=true` for escrow. For dir
 
 | Binding | Value |
 |---|---|
-| REST | `GET /api/v1/partner/bookings/{bookingId}?customerId={customerId}` |
-| Kafka | `rs.booking.request.v1` (`type=GET_BOOKING`) |
+| Kafka | `rs.booking.request.v1` (`type=GET_BOOKING`, key `bookingId`) → `rs.booking.response.v1` (`type=GET_BOOKING_RESULT`) |
 
-The `customerId` is required, and must own the booking (otherwise `404`, so the booking's existence is not revealed). The response is a `BookingSummary`, so CP can always reconcile with PP's actual state (CP-MONEY-U02).
+The `customerId` is required, and must own the booking (otherwise `RESOURCE_NOT_FOUND`, so the booking's existence is not revealed). The response is a `BookingSummary`, so CP can always reconcile with PP's actual state (CP-MONEY-U02).
 
-### Request
+### Request payload (`GET_BOOKING`)
 
-| Field | In | Type | Required | Notes |
-|---|---|---|---|---|
-| bookingId | path | string (uuid) | yes | PP booking reference |
-| customerId | query | string (uuid) | yes | Must own the booking |
-
-**Request (Kafka payload, `type=GET_BOOKING`)**
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| bookingId | string (uuid) | yes | PP booking reference |
+| customerId | string (uuid) | yes | Must own the booking |
 
 ```json
 {
@@ -222,7 +220,7 @@ The `customerId` is required, and must own the booking (otherwise `404`, so the 
 }
 ```
 
-### Response `200`: `BookingSummary`
+### Response payload (`GET_BOOKING_RESULT`, `status=OK`): `BookingSummary`
 
 ```json
 {
@@ -260,15 +258,13 @@ The `customerId` is required, and must own the booking (otherwise `404`, so the 
 }
 ```
 
-### Errors
+### Errors (`status=ERROR`)
 
-| HTTP | Code | When |
+| httpStatus | Code | When |
 |---|---|---|
 | 400 | `VALIDATION_ERROR` | `customerId` missing or not a UUID |
-| 401 / 403 | `PARTNER_UNAUTHENTICATED` / `PARTNER_FORBIDDEN` | Token missing, invalid, or without `booking:read` |
 | 404 | `RESOURCE_NOT_FOUND` | Unknown booking, or not owned by `customerId` |
-| 429 | `RATE_LIMITED` | Read limit: 120 requests per 60 s |
-| 503 | `SERVICE_UNAVAILABLE` | Booking service unavailable on every instance |
+| 503 | `SERVICE_UNAVAILABLE` | Booking service unavailable on every instance. Retryable. |
 
 ---
 
@@ -278,10 +274,9 @@ Provides the data CP needs to show its three booking groups (CP-BOOK-S02(b), D-0
 
 | Binding | Value |
 |---|---|
-| REST | `GET /api/v1/partner/customers/{customerId}/bookings` |
-| Kafka | `rs.booking.request.v1` (`type=LIST_BOOKINGS`) |
+| Kafka | `rs.booking.request.v1` (`type=LIST_BOOKINGS`, key `customerId`) → `rs.booking.response.v1` (`type=LIST_BOOKINGS_RESULT`) |
 
-**Request (Kafka payload, `type=LIST_BOOKINGS`)**
+### Request payload (`LIST_BOOKINGS`)
 
 ```json
 {
@@ -292,15 +287,17 @@ Provides the data CP needs to show its three booking groups (CP-BOOK-S02(b), D-0
 }
 ```
 
-| Query field | Type | Required | Notes |
+| Field | Type | Required | Notes |
 |---|---|---|---|
+| customerId | string (uuid) | yes | CP customer ID |
 | orderId | string (uuid) | no | Exact CP order ID, scoped to this customer and partner. Used to reconcile a timed-out CreateBooking without knowing its bookingId. |
 | status | BookingStatus[] | no | Default: all |
 | stayFrom / stayTo | string (date) | no | Filter on `checkInDate` |
 | sort | string | no | `CHECK_IN_DESC` (default), `CREATED_DESC` |
-| limit / cursor | | no | |
+| limit / cursor | integer / string | no | Pagination (`01-conventions.md` §6) |
 
-Response: `{ "items": BookingSummary[], "pageInfo": {...} }`
+### Response payload (`LIST_BOOKINGS_RESULT`, `status=OK`)
+`{ "items": BookingSummary[], "pageInfo": {...} }`
 
 ```json
 {
@@ -328,17 +325,15 @@ Response: `{ "items": BookingSummary[], "pageInfo": {...} }`
   "pageInfo": { "limit": 10, "hasMore": false }
 }
 ```
-### Errors
+### Errors (`status=ERROR`)
 
-| HTTP | Code | When |
+| httpStatus | Code | When |
 |---|---|---|
 | 400 | `VALIDATION_ERROR` | Unknown `status` value, `stayTo` before `stayFrom`, or `limit` outside 1-50 |
 | 400 | `INVALID_CURSOR` | Cursor tampered with or expired |
-| 401 / 403 | `PARTNER_UNAUTHENTICATED` / `PARTNER_FORBIDDEN` | Token missing, invalid, or without `booking:read` |
-| 429 | `RATE_LIMITED` | Read limit: 120 requests per 60 s |
-| 503 | `SERVICE_UNAVAILABLE` | Booking service unavailable |
+| 503 | `SERVICE_UNAVAILABLE` | Booking service unavailable. Retryable. |
 
-An unknown `customerId` is not an error: the response is `200` with an empty `items` array, so customer existence is not disclosed.
+An unknown `customerId` is not an error: the reply is `status=OK` with an empty `items` array, so customer existence is not disclosed.
 
 For timeout reconciliation, use `orderId` without status/date filters. It returns the committed booking bound to that CP order, including a booking archived from the provider's workflow. No item during an unresolved in-flight write does not authorize a refund: replay the original idempotent create or wait for PP's durable terminal rejection. The binding/lookup is retained after Redis and quote-hold expiry.
 
@@ -352,12 +347,12 @@ For timeout reconciliation, use `orderId` without status/date filters. It return
 
 | Binding | Value |
 |---|---|
-| REST | `POST /api/v1/partner/bookings/{bookingId}/cancellations` (headers: `Idempotency-Key` **required**) |
-| Kafka | `rs.booking.request.v1` (`type=CANCEL_BOOKING`, key `bookingId`) |
+| Kafka | `rs.booking.request.v1` (`type=CANCEL_BOOKING`, key `bookingId`) → `rs.booking.response.v1` (`type=CANCEL_BOOKING_RESULT`) |
+| Write identity | Envelope `idempotencyKey` **required** |
 
-On Kafka, `bookingId` moves from the path into the payload. The envelope's **`idempotencyKey`** maps to `Idempotency-Key`; `correlationId` matches this logical request and response, while `traceId` groups the business flow.
+`correlationId` matches this logical request and response, while `traceId` groups the business flow.
 
-**Request (Kafka payload, `type=CANCEL_BOOKING`)**
+### Request payload (`CANCEL_BOOKING`)
 
 ```json
 {
@@ -367,24 +362,16 @@ On Kafka, `bookingId` moves from the path into the payload. The envelope's **`id
 }
 ```
 
-### Request
 | Field | Type | Required | Notes |
 |---|---|---|---|
-| customerId | string | yes | Must own the booking |
+| bookingId | string (uuid) | yes | Booking to cancel |
+| customerId | string (uuid) | yes | Must own the booking |
 | reason | string | no | ≤ 500 characters |
 
-### Response `200`
+### Response payload (`CANCEL_BOOKING_RESULT`, `status=OK`)
 A `BookingSummary` with `status=CANCELLED`, the `cancellation` filled, and `payment.returnPaymentStatus` usually `PENDING`. The **final** return outcome arrives later as a `RETURN_PAYMENT_UPDATED` event (PP-OP-11).
 
-**Request**
-
-```json
-{
-  "customerId": "7d1e2f30-0000-4000-8000-000000000901",
-  "reason": "Change of travel plans"
-}
-```
-**Response `200` (abridged; all BookingSummary fields are present)**
+**Response payload (abridged; all BookingSummary fields are present)**
 
 ```json
 {
@@ -405,16 +392,15 @@ A `BookingSummary` with `status=CANCELLED`, the `cancellation` filled, and `paym
 }
 ```
 
-### Errors
-| HTTP | Code | When |
+### Errors (`status=ERROR`)
+| httpStatus | Code | When |
 |---|---|---|
 | 400 | `VALIDATION_ERROR` | `customerId` missing or not a UUID, or `reason` over 500 characters |
 | 404 | `RESOURCE_NOT_FOUND` | Unknown booking, or not owned by `customerId` |
-| 409 | `STATE_CONFLICT` | Already `CANCELLED` or `COMPLETED`. A repeat with the same `Idempotency-Key` returns the original `200` instead. |
+| 409 | `STATE_CONFLICT` | Already `CANCELLED` or `COMPLETED`. A resend with the same `idempotencyKey` replays the original `status=OK` reply instead. |
 | 409 | `CANCELLATION_WINDOW_CLOSED` | Today ≥ `checkInDate` (D-08) |
-| 409 | `IDEMPOTENCY_CONFLICT` | Same `Idempotency-Key` reused with a different body |
-| 503 | `SERVICE_UNAVAILABLE` | Booking service unavailable on every instance. Retry with the same `Idempotency-Key`. |
-| 401 / 403 / 429 | `PARTNER_UNAUTHENTICATED` / `PARTNER_FORBIDDEN` / `RATE_LIMITED` | Standard partner errors (write limit: 30 requests per 60 s) |
+| 409 | `IDEMPOTENCY_CONFLICT` | Same `idempotencyKey` reused with a different payload |
+| 503 | `SERVICE_UNAVAILABLE` | Booking service unavailable on every instance. Resend with the same `idempotencyKey`. |
 
 ---
 
@@ -422,10 +408,14 @@ A `BookingSummary` with `status=CANCELLED`, the `cancellation` filled, and `paym
 
 | Binding | Value |
 |---|---|
-| REST | `GET /api/v1/partner/bookings/{bookingId}/review-eligibility?customerId={customerId}` |
-| Kafka | `rs.booking.request.v1` (`type=GET_ELIGIBILITY`) |
+| Kafka | `rs.booking.request.v1` (`type=GET_ELIGIBILITY`, key `bookingId`) → `rs.booking.response.v1` (`type=GET_ELIGIBILITY_RESULT`) |
 
-**Request (Kafka payload, `type=GET_ELIGIBILITY`)**
+### Request payload (`GET_ELIGIBILITY`)
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| bookingId | string (uuid) | yes | |
+| customerId | string (uuid) | yes | The customer who wants to review |
 
 ```json
 {
@@ -434,7 +424,7 @@ A `BookingSummary` with `status=CANCELLED`, the `cancellation` filled, and `paym
 }
 ```
 
-### Response `200`
+### Response payload (`GET_ELIGIBILITY_RESULT`, `status=OK`)
 | Field | Type | Notes |
 |---|---|---|
 | bookingId | string | |
@@ -467,16 +457,14 @@ A `BookingSummary` with `status=CANCELLED`, the `cancellation` filled, and `paym
   "evaluatedAt": "2027-04-09T10:00:00Z"
 }
 ```
-### Errors
+### Errors (`status=ERROR`)
 
-| HTTP | Code | When |
+| httpStatus | Code | When |
 |---|---|---|
 | 400 | `VALIDATION_ERROR` | `customerId` missing or not a UUID |
-| 401 / 403 | `PARTNER_UNAUTHENTICATED` / `PARTNER_FORBIDDEN` | Token missing, invalid, or without `booking:read` |
 | 404 | `RESOURCE_NOT_FOUND` | Unknown booking |
-| 429 | `RATE_LIMITED` | Read limit: 120 requests per 60 s |
-| 503 | `SERVICE_UNAVAILABLE` | Booking service unavailable |
+| 503 | `SERVICE_UNAVAILABLE` | Booking service unavailable. Retryable. |
 
-A booking owned by a different customer returns `200` with `eligible=false` and `reason=NOT_BOOKING_OWNER`, so CP can show a precise message without PP disclosing booking details (only the IDs in the request are echoed).
+A booking owned by a different customer returns `status=OK` with `eligible=false` and `reason=NOT_BOOKING_OWNER`, so CP can show a precise message without PP disclosing booking details (only the IDs in the request are echoed).
 
-CP must call this **at review creation**. CP-RATING-S01 evidence requires that pre-stay creation is rejected. Cached eligibility may support display, but review creation re-verifies it because a previously confirmed booking can subsequently be cancelled.
+CP must send this request **at review creation**. CP-RATING-S01 evidence requires that pre-stay creation is rejected. Cached eligibility may support display, but review creation re-verifies it because a previously confirmed booking can subsequently be cancelled.

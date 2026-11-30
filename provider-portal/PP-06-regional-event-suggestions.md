@@ -1,9 +1,9 @@
 # PP-06: Regional Event Suggestions (provided by PP)
 
-**Owner:** Provider Portal (suggestion and publication) · **Consumer:** Customer Portal (owns events, favorites, topics and display)
+**Owner:** Provider Portal (suggestion and publication) · **Transport:** Kafka `rs.event.notification.v1` (PP → CP, one-way) · **Consumer:** Customer Portal (owns events, favorites, topics and display)
 **SRS:** PP-EVENT-S01, S02, M01, U01, U02 · CP-EVENT-M01, M02, M03, U01, U02, U03 · Decision D-12
 
-PP **does not** administer events or store favorites as authoritative data (PP-EVENT-S01). It only receives the event and city information it needs, and returns the **two most highly rated accommodation providers** in the event's city.
+PP **does not** administer events or store favorites as authoritative data (PP-EVENT-S01). It only receives the event and city information it needs (CP-OP-05), and publishes the **two most highly rated accommodation providers** in the event's city (PP-OP-13).
 
 ## Shared object: `EventSuggestion`
 Fields required by CP-EVENT-M02 / PP-EVENT-S02: price per night, logo URL, type, name, overall rating, and the accommodation provider's name.
@@ -36,150 +36,13 @@ Fields required by CP-EVENT-M02 / PP-EVENT-S02: price per night, logo URL, type,
 
 ---
 
-## PP-OP-12 RequestEventSuggestions (Simplex REST, Medium WebSocket)
+## Removed: PP-OP-12 RequestEventSuggestions
 
-### Simplex binding (PP-EVENT-S02): REST
-`POST /api/v1/partner/event-suggestions` · scope `event-suggestion:write`
-
-Request:
-| Field | Type | Required | Notes |
-|---|---|---|---|
-| requestId | string (UUID) | yes | |
-| favoriteId | string | yes | CP favorite record |
-| customerId | string | yes | Echoed back so CP can route the notification. PP does not store it as authoritative. |
-| event | EventInfo | yes | |
-
-Response `200`:
-| Field | Type | Notes |
-|---|---|---|
-| requestId / favoriteId / customerId | string | echo |
-| event | EventInfo | echo |
-| suggestions | EventSuggestion[] | 0-2 items, ranked (D-12) |
-| reason | string | When fewer than 2: `NO_AVAILABLE_PROVIDERS_IN_CITY` or `ONLY_ONE_AVAILABLE_PROVIDER` |
-| generatedAt | string | UTC |
-
-**Request**
-
-```json
-{
-  "requestId": "2e9b0c11-0000-4000-8000-000000000a01",
-  "favoriteId": "fa7e0000-0000-4000-8000-000000000b01",
-  "customerId": "7d1e2f30-0000-4000-8000-000000000901",
-  "event": {
-    "eventId": "e7e70000-0000-4000-8000-000000000c01",
-    "name": "Hùng Kings' Temple Festival",
-    "summary": "National festival honouring the Hùng Kings with processions, folk games and xoan singing.",
-    "locationName": "Hùng Kings' Temple, Viet Tri City, Phu Tho",
-    "city": "Viet Tri",
-    "country": "VN",
-    "timeZone": "Asia/Ho_Chi_Minh",
-    "startDate": "2027-04-12",
-    "endDate": "2027-04-18",
-    "searchRoute": "/search?city=Viet%20Tri&country=VN&checkIn=2027-04-12&checkOut=2027-04-13"
-  }
-}
-```
-**Response `200`**
-
-```json
-{
-  "requestId": "2e9b0c11-0000-4000-8000-000000000a01",
-  "favoriteId": "fa7e0000-0000-4000-8000-000000000b01",
-  "customerId": "7d1e2f30-0000-4000-8000-000000000901",
-  "event": {
-    "eventId": "e7e70000-0000-4000-8000-000000000c01",
-    "name": "Hùng Kings' Temple Festival",
-    "summary": "National festival honouring the Hùng Kings with processions, folk games and xoan singing.",
-    "locationName": "Hùng Kings' Temple, Viet Tri City, Phu Tho",
-    "city": "Viet Tri",
-    "country": "VN",
-    "timeZone": "Asia/Ho_Chi_Minh",
-    "startDate": "2027-04-12",
-    "endDate": "2027-04-18",
-    "searchRoute": "/search?city=Viet%20Tri&country=VN&checkIn=2027-04-12&checkOut=2027-04-13"
-  },
-  "suggestions": [
-    {
-      "rank": 1,
-      "providerId": "5b1c2d3e-0000-4000-8000-000000000170",
-      "providerName": "Phu Tho Tourism JSC",
-      "branchId": "9a8b7c6d-0000-4000-8000-000000000270",
-      "name": "Saigon Phu Tho Hotel",
-      "type": "HOTEL",
-      "logoUrl": "https://cdn.roomscanner.local/logos/sgpt_256.webp",
-      "pricePerNight": {
-        "amountMinor": 4200,
-        "currency": "USD"
-      },
-      "overallRating": 4.7,
-      "totalReviews": 63
-    },
-    {
-      "rank": 2,
-      "providerId": "5b1c2d3e-0000-4000-8000-000000000171",
-      "providerName": "Song Lo Homes",
-      "branchId": "9a8b7c6d-0000-4000-8000-000000000271",
-      "name": "Song Lo Riverside Homestay",
-      "type": "HOMESTAY",
-      "logoUrl": "https://cdn.roomscanner.local/logos/songlo_256.webp",
-      "pricePerNight": {
-        "amountMinor": 1800,
-        "currency": "USD"
-      },
-      "overallRating": 4.5,
-      "totalReviews": 22
-    }
-  ],
-  "generatedAt": "2027-02-15T04:00:01Z"
-}
-```
-
-### Medium binding (PP-EVENT-M01): real-time socket
-- **Protocol:** STOMP 1.2 over WebSocket. Endpoint `wss://pp-gateway.<squad>.roomscanner.local/ws/partner`. The partner token goes in the STOMP `CONNECT` header `Authorization: Bearer <token>`. Heartbeats are 10 s / 10 s.
-- **CP → PP:** `SEND /app/event-suggestions.request` with the same body as the REST request.
-- **PP → CP:** CP subscribes to `/user/queue/event-suggestions`. PP pushes the same body as the REST response **as soon as it is ready**.
-- **Reconnect:** CP reconnects with exponential backoff (1 s → 30 s). Requests not answered within 10 s are re-sent with the same `requestId`. PP de-duplicates on `requestId`.
-- CP then pushes its own in-app notification to the customer's browser (CP-EVENT-M03). That CP-internal socket is not part of this contract.
-
-**Example frames** (`^@` marks the STOMP NULL terminator; bodies are abridged versions of the REST request and response above):
-
-```text
-CONNECT
-accept-version:1.2
-host:pp-gateway.<squad>.roomscanner.local
-heart-beat:10000,10000
-Authorization:Bearer eyJhbGciOiJSUzI1NiIsImtpZCI6InBwLTIwMjYtMTEifQ...
-
-^@
-SUBSCRIBE
-id:sub-0
-destination:/user/queue/event-suggestions
-
-^@
-SEND
-destination:/app/event-suggestions.request
-content-type:application/json
-x-correlation-id:2e9b0c11-0000-4000-8000-000000000a01
-
-{"requestId":"2e9b0c11-0000-4000-8000-000000000a01","favoriteId":"fa7e0000-0000-4000-8000-000000000b01","customerId":"7d1e2f30-0000-4000-8000-000000000901","event":{"eventId":"e7e70000-0000-4000-8000-000000000c01","city":"Viet Tri","country":"VN","...":"..."}}^@
-```
-
-```text
-MESSAGE
-subscription:sub-0
-message-id:pp-msg-000182
-destination:/user/queue/event-suggestions
-content-type:application/json
-x-correlation-id:2e9b0c11-0000-4000-8000-000000000a01
-
-{"requestId":"2e9b0c11-0000-4000-8000-000000000a01","favoriteId":"fa7e0000-0000-4000-8000-000000000b01","suggestions":[{"rank":1,"name":"Saigon Phu Tho Hotel","...":"..."},{"rank":2,"name":"Song Lo Riverside Homestay","...":"..."}],"generatedAt":"2027-02-15T04:00:01Z"}^@
-```
-
-Errors are pushed to `/user/queue/errors` with the standard error body (`01-conventions.md` Section 5) and the same `x-correlation-id` header.
+The Simplex REST and Medium WebSocket request/response for event suggestions (PP-EVENT-S02, M01) are **not part of this contract**. The squad integrates at Ultimo, where CP-OP-05 (`rs.event.favorite.v1`) and PP-OP-13 (`rs.event.notification.v1`) replace them (PP-EVENT-U01, U02; CP-EVENT-U01 to U03).
 
 ---
 
-## PP-OP-13 PublishEventNotification (Ultimo, Kafka)
+## PP-OP-13 PublishEventNotification
 
 **Flow (CP-EVENT-U01 to U03, PP-EVENT-U01, U02):**
 ```

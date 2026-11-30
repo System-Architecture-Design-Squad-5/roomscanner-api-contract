@@ -2,6 +2,29 @@
 
 All notable changes to the squad API contract. Versioning follows the rules in `README.md` Section 5 (MAJOR for breaking changes, MINOR for additive changes, PATCH for wording).
 
+## [2.0.0] - Unreleased (2026-11-30): Kafka is the only CP↔PP transport
+
+**Breaking.** Every request, response and event between CP and PP is a Kafka message. Payload fields, topics and message types are unchanged; only the lower-tier REST, webhook and WebSocket bindings are removed (Common Req. §7, `INT-U01` to `INT-U03`). Needs a reviewer from each team and both team leads (README §5, inside 7 days of Milestone 1).
+
+### Removed
+- Partner REST bindings for PP-OP-01 to PP-OP-10 and CP-OP-01, CP-OP-02. Each operation keeps its Kafka binding.
+- PP-OP-12 RequestEventSuggestions (Simplex REST / Medium WebSocket); CP-OP-05 + PP-OP-13 already cover it.
+- CP-OP-03 UpdateSimulatedOrder (Simplex only) and CP-OP-04 ReceiveBookingEvent webhook, with `customer-portal/CP-03-orders-and-booking-events.md`. Booking status changes arrive on `rs.booking.events.v1`.
+- `specs/openapi/` (both OpenAPI files), the OpenAPI code in `tools/generate_specs.py` and `tools/validate_specs.py`, and the `openapi-spec-validator` dependency.
+- Partner token endpoint, scopes, `X-RS-Signature` webhook signature, HTTP headers and REST timeouts from `common/01-conventions.md`.
+- `401` / `403` / `429` rows from the operation error tables: the broker rejects untrusted clients before any reply exists.
+
+### Changed
+- `01-conventions.md`: §1 states the Kafka-only rule and how CP's frontend loads PP-hosted images; §3 lists the envelope identifiers; §4 partner security is SASL/SCRAM principals plus topic ACLs, with a principal table per operation; §5 `error.httpStatus` is always required and `requestId` is the request's `messageId`; §7 partner rate limits are Kafka client quotas (`BE-U04` stays on PP's gateway for its own frontend); §8 covers frontend requests waiting for a Kafka reply.
+- `04-kafka.md`: payloads are defined by the operation pages and AsyncAPI, not derived from REST; added §7 on testing without a partner REST API.
+- D-01 rewritten (Kafka-only, removed operations, partner security). D-07 drops the Simplex row; D-12 drops the WebSocket wording.
+- Operation pages show request payload, `status=OK` payload and `status=ERROR` codes with `httpStatus`. PP-03's booking redundancy note now describes consumer-group failover. PP-05 sections renumbered after removing the Simplex flow.
+- AsyncAPI: one ERROR example per documented error code (moved from the OpenAPI files), so every reply type has OK and ERROR examples. New validator checks for this and for `IDEMPOTENCY_CONFLICT` on every write.
+
+### To agree in review
+- Kafka client quota values (`01-conventions.md` §7) are proposals.
+- PP confirms it hosts the image/logo files at `cdn.<squad>.roomscanner.local` (`01-conventions.md` §1).
+
 ## [Unreleased] - Documentation review (2026-11-25)
 
 - Added direct links to the shared conventions and shortened the README, Kafka and booking notes.

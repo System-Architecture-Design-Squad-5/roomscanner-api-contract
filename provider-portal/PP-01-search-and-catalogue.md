@@ -1,6 +1,6 @@
 # PP-01: Search and Catalogue (provided by PP)
 
-**Owner:** Provider Portal · **Consumer:** Customer Portal · **Scope:** `search:read`
+**Owner:** Provider Portal · **Consumer:** Customer Portal · **Transport:** Kafka `rs.search.request.v1` → `rs.search.response.v1` (CP produces as `cp-svc`, PP serves as `pp-svc`, [ACLs](../common/04-kafka.md#6-security-and-acls))
 **SRS:** PP-SEARCH-S01, S02, S03, M01, M02, U01, U02 · PP-ROOM-S05, S06, U02 · CP-SEARCH-S01, S02, S03, M01, M02, M03
 **Business rules:** Decisions D-02, D-03, D-04, D-05, D-16
 
@@ -27,17 +27,16 @@ Returns the branches (properties) in a city that match the keyword and filters, 
 
 | Binding | Value |
 |---|---|
-| REST | `GET /api/v1/partner/search/providers` |
-| Kafka (Ultimo) | `rs.search.request.v1` (`type=SEARCH_PROVIDERS`) → `rs.search.response.v1` (`type=SEARCH_PROVIDERS_RESULT`) |
+| Kafka | `rs.search.request.v1` (`type=SEARCH_PROVIDERS`) → `rs.search.response.v1` (`type=SEARCH_PROVIDERS_RESULT`) |
 
-### Request (query parameters, or `payload` fields on Kafka)
+### Request payload (`SEARCH_PROVIDERS`)
 
 | Field | Type | Required | Level | Notes |
 |---|---|---|---|---|
 | city | string | yes | S | Case-insensitive exact city match within the squad's sub-region |
 | country | string | no | S | ISO alpha-2. Narrows the shard (U01). |
 | q | string | no | S/M | Simplex: substring on provider/branch name. Medium: multi-field FTS (D-03). Max 200 characters. |
-| category | ProviderCategory[] | no | S | Repeatable: `?category=HOTEL&category=HOMESTAY` |
+| category | ProviderCategory[] | no | S | e.g. `["HOTEL", "HOMESTAY"]` |
 | roomType | RoomType[] | no | S | |
 | amenities | Amenity[] | no | S | |
 | matchMode | string | no | M | `ANY` (default, OR semantics) or `ALL` |
@@ -48,7 +47,7 @@ Returns the branches (properties) in a city that match the keyword and filters, 
 | limit | integer | no | M | 1-50, default 10 |
 | cursor | string | no | M | From the previous `pageInfo.nextCursor` |
 
-### Response `200`
+### Response payload (`SEARCH_PROVIDERS_RESULT`, `status=OK`)
 
 | Field | Type | Notes |
 |---|---|---|
@@ -58,9 +57,9 @@ Returns the branches (properties) in a city that match the keyword and filters, 
 | pageInfo.hasMore | boolean | |
 | appliedFilters | object | Echo of the interpreted filters, including FTS-recognised phrases (helps CP show chips) |
 
-### Example: Simplex substring (CP-SEARCH-S01 example)
+### Example: substring match (CP-SEARCH-S01 example)
 
-`GET /api/v1/partner/search/providers?city=Ho%20Chi%20Minh%20City&q=he&roomType=SINGLE_TWIN_BED`
+Request payload: `{ "city": "Ho Chi Minh City", "q": "he", "roomType": ["SINGLE_TWIN_BED"] }`. Response payload:
 
 ```json
 {
@@ -99,9 +98,9 @@ Returns the branches (properties) in a city that match the keyword and filters, 
 }
 ```
 
-### Example: Medium FTS with OR semantics (CP-SEARCH-M01 example)
+### Example: multi-field FTS with OR semantics (CP-SEARCH-M01 example)
 
-`GET /api/v1/partner/search/providers?city=Hoi%20An&q=Single%20Bed%20Free%20WiFi%20Homestay&limit=2`
+Request payload: `{ "city": "Hoi An", "q": "Single Bed Free WiFi Homestay", "limit": 2 }`. Response payload:
 
 ```json
 {
@@ -149,7 +148,9 @@ Returns the branches (properties) in a city that match the keyword and filters, 
 }
 ```
 
-### Kafka example (Ultimo)
+### Full Kafka messages
+
+**Request**
 
 ```json
 {
@@ -241,21 +242,24 @@ The reply uses `type=SEARCH_PROVIDERS_RESULT` and the [standard Kafka envelope](
 - A request is routed to **one** shard: the one for `country`, or for the country resolved from `city`. PP never broadcasts to unrelated shards.
 - `ratingSummary` is never gathered from other shards: it comes from CP rating statistics cached in Redis (D-11, PP-SEARCH-U01).
 
-### Errors
-| HTTP | Code | When |
+### Errors (`status=ERROR`)
+
+Error payloads use the [standard error body](../common/01-conventions.md#5-error-format). `httpStatus` is the status class the requester maps to its own frontend response.
+
+| httpStatus | Code | When |
 |---|---|---|
 | 400 | `VALIDATION_ERROR` | Missing `city`, bad enum, or `checkOutDate ≤ checkInDate` |
 | 400 | `CITY_OUTSIDE_SUBREGION` | City not served by this squad |
 | 400 | `INVALID_CURSOR` | Cursor tampered with or expired (cursors last 30 min) |
-| 503 | `SERVICE_UNAVAILABLE` | Search service or shard unavailable |
-| 401 / 403 / 429 | `PARTNER_UNAUTHENTICATED` / `PARTNER_FORBIDDEN` / `RATE_LIMITED` | Standard partner errors, see `common/01-conventions.md` (read limit: 120 requests per 60 s) |
+| 503 | `SERVICE_UNAVAILABLE` | Search service or shard unavailable. Retryable (`04-kafka.md` §4). |
 
-**Error example (`400 INVALID_CURSOR`)**
+**Error payload example (`INVALID_CURSOR`)**
 
 ```json
 {
   "error": {
     "code": "INVALID_CURSOR",
+    "httpStatus": 400,
     "message": "The cursor is invalid or has expired. Restart the search.",
     "requestId": "3f2a9c1e-7b4d-4e0a-8c5f-9d1b2a6e7f30",
     "timestamp": "2026-12-01T03:00:05Z"
@@ -274,25 +278,22 @@ Public profile of one branch, with its rating summary and latest comments (PP-SE
 
 | Binding | Value |
 |---|---|
-| REST | `GET /api/v1/partner/branches/{branchId}` |
-| Kafka | `rs.search.request.v1` (`type=GET_BRANCH`, payload `{ "branchId": "..." }`) |
+| Kafka | `rs.search.request.v1` (`type=GET_BRANCH`) → `rs.search.response.v1` (`type=GET_BRANCH_RESULT`) |
 
 Kafka messages use the same envelope as PP-OP-01 (`common/04-kafka.md`), with a different `type` and `payload`.
 
-### Request
+### Request payload (`GET_BRANCH`)
 
-| Field | In | Type | Required | Notes |
-|---|---|---|---|---|
-| branchId | path | string (uuid) | yes | From `ProviderSearchResult.branchId` |
-| checkInDate / checkOutDate | query | string (date) | no | Used for `availableRoomCount`. Default: tonight (D-05). |
-
-**Request (Kafka payload, `type=GET_BRANCH`)**
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| branchId | string (uuid) | yes | From `ProviderSearchResult.branchId` |
+| checkInDate / checkOutDate | string (date) | no | Used for `availableRoomCount`. Default: tonight (D-05). |
 
 ```json
 { "branchId": "9a8b7c6d-0000-4000-8000-000000000250", "checkInDate": "2027-04-10", "checkOutDate": "2027-04-13" }
 ```
 
-### Response `200`
+### Response payload (`GET_BRANCH_RESULT`, `status=OK`)
 | Field | Type | Notes |
 |---|---|---|
 | branch | ProviderSearchResult | Search fields without `matchedFields` / `relevanceScore` |
@@ -326,22 +327,21 @@ Kafka messages use the same envelope as PP-OP-01 (`common/04-kafka.md`), with a 
   ]
 }
 ```
-### Errors
+### Errors (`status=ERROR`)
 
-| HTTP | Code | When |
+| httpStatus | Code | When |
 |---|---|---|
 | 400 | `VALIDATION_ERROR` | Malformed `branchId` or dates |
 | 404 | `RESOURCE_NOT_FOUND` | Unknown or archived branch |
-| 503 | `SERVICE_UNAVAILABLE` | Search service unavailable |
-| 401 / 403 / 429 | `PARTNER_UNAUTHENTICATED` / `PARTNER_FORBIDDEN` / `RATE_LIMITED` | Standard partner errors, see `common/01-conventions.md` (read limit: 120 requests per 60 s) |
+| 503 | `SERVICE_UNAVAILABLE` | Search service unavailable. Retryable. |
 
-
-**Error example (`404 RESOURCE_NOT_FOUND`)**
+**Error payload example (`RESOURCE_NOT_FOUND`)**
 
 ```json
 {
   "error": {
     "code": "RESOURCE_NOT_FOUND",
+    "httpStatus": 404,
     "message": "The branch does not exist or has been archived.",
     "requestId": "5d7e1a90-2c3b-4f6a-9b1e-0a4c8d2f6b11",
     "timestamp": "2026-12-01T03:00:05Z"
@@ -349,7 +349,7 @@ Kafka messages use the same envelope as PP-OP-01 (`common/04-kafka.md`), with a 
 }
 ```
 
-If CP-OP-01 is unavailable, PP still answers `200`: `latestComments` is empty and `ratingSummary` carries the last cached value (D-11). If no cached statistics exist, omit `ratingSummary` and display "Rating temporarily unavailable". A missing summary must not be interpreted as zero reviews.
+If CP-OP-01 is unavailable, PP still answers `status=OK`: `latestComments` is empty and `ratingSummary` carries the last cached value (D-11). If no cached statistics exist, omit `ratingSummary` and display "Rating temporarily unavailable". A missing summary must not be interpreted as zero reviews.
 
 ---
 
@@ -359,15 +359,14 @@ The available room listings of a selected provider branch (PP-SEARCH-S03: room n
 
 | Binding | Value |
 |---|---|
-| REST | `GET /api/v1/partner/branches/{branchId}/rooms` |
-| Kafka | `rs.search.request.v1` (`type=LIST_ROOMS`) |
+| Kafka | `rs.search.request.v1` (`type=LIST_ROOMS`) → `rs.search.response.v1` (`type=LIST_ROOMS_RESULT`) |
 
 Kafka messages use the same envelope as PP-OP-01 (`common/04-kafka.md`), with a different `type` and `payload`.
 
-### Request
+### Request payload (`LIST_ROOMS`)
 | Field | Type | Required | Notes |
 |---|---|---|---|
-| branchId | string (path) | yes | |
+| branchId | string (uuid) | yes | |
 | checkInDate / checkOutDate | string (date) | no | Default: tonight (D-05) |
 | rooms | integer | no | Default 1. Listings with less availability are returned with `availableQuantity` but flagged by CP as unavailable. |
 | roomType | RoomType[] | no | |
@@ -375,8 +374,6 @@ Kafka messages use the same envelope as PP-OP-01 (`common/04-kafka.md`), with a 
 | membershipTier | MembershipTier | no | When `PREMIUM`, `premiumPricePerNight` is filled where a policy is assigned |
 | limit | integer | no | 1-50, default 10 |
 | cursor | string | no | From the previous `pageInfo.nextCursor`. Expires after 30 minutes. |
-
-**Request (Kafka payload, `type=LIST_ROOMS`)**
 
 ```json
 {
@@ -390,7 +387,7 @@ Kafka messages use the same envelope as PP-OP-01 (`common/04-kafka.md`), with a 
 }
 ```
 
-### Response `200`
+### Response payload (`LIST_ROOMS_RESULT`, `status=OK`)
 `{ "items": RoomSummary[], "pageInfo": {...} }`. `items` fields: `RoomSummary` in `common/02-shared-types.md`. `pageInfo` (`limit`, `nextCursor`, `hasMore`): `common/01-conventions.md` Pagination.
 
 ```json
@@ -414,22 +411,22 @@ Kafka messages use the same envelope as PP-OP-01 (`common/04-kafka.md`), with a 
   "pageInfo": { "limit": 10, "hasMore": false }
 }
 ```
-### Errors
+### Errors (`status=ERROR`)
 
-| HTTP | Code | When |
+| httpStatus | Code | When |
 |---|---|---|
 | 400 | `VALIDATION_ERROR` | Bad dates, enum values or `rooms < 1` |
 | 400 | `INVALID_CURSOR` | Cursor tampered with or expired (cursors last 30 min) |
 | 404 | `RESOURCE_NOT_FOUND` | Unknown or archived branch |
-| 503 | `SERVICE_UNAVAILABLE` | Search service unavailable |
-| 401 / 403 / 429 | `PARTNER_UNAUTHENTICATED` / `PARTNER_FORBIDDEN` / `RATE_LIMITED` | Standard partner errors, see `common/01-conventions.md` (read limit: 120 requests per 60 s) |
+| 503 | `SERVICE_UNAVAILABLE` | Search service unavailable. Retryable. |
 
-**Error example (`400 VALIDATION_ERROR`)**
+**Error payload example (`VALIDATION_ERROR`)**
 
 ```json
 {
   "error": {
     "code": "VALIDATION_ERROR",
+    "httpStatus": 400,
     "message": "The request contains invalid fields.",
     "details": [{ "field": "rooms", "issue": "must be at least 1" }],
     "requestId": "8b2c4d6e-1a3f-4b5c-8d7e-9f0a1b2c3d4e",
@@ -444,26 +441,23 @@ Kafka messages use the same envelope as PP-OP-01 (`common/04-kafka.md`), with a 
 
 | Binding | Value |
 |---|---|
-| REST | `GET /api/v1/partner/rooms/{roomId}?checkInDate=&checkOutDate=&membershipTier=` |
-| Kafka | `rs.search.request.v1` (`type=GET_ROOM`) |
+| Kafka | `rs.search.request.v1` (`type=GET_ROOM`) → `rs.search.response.v1` (`type=GET_ROOM_RESULT`) |
 
 Kafka messages use the same envelope as PP-OP-01 (`common/04-kafka.md`), with a different `type` and `payload`.
 
-### Request
+### Request payload (`GET_ROOM`)
 
-| Field | In | Type | Required | Notes |
-|---|---|---|---|---|
-| roomId | path | string (uuid) | yes | |
-| checkInDate / checkOutDate | query | string (date) | no | Used for `availableQuantity`. Default: tonight (D-05). |
-| membershipTier | query | MembershipTier | no | When `PREMIUM`, `premiumPricePerNight` is filled where a policy is assigned. Display only. |
-
-**Request (Kafka payload, `type=GET_ROOM`)**
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| roomId | string (uuid) | yes | |
+| checkInDate / checkOutDate | string (date) | no | Used for `availableQuantity`. Default: tonight (D-05). |
+| membershipTier | MembershipTier | no | When `PREMIUM`, `premiumPricePerNight` is filled where a policy is assigned. Display only. |
 
 ```json
 { "roomId": "3f2e1d0c-0000-4000-8000-000000000301", "checkInDate": "2027-04-10", "checkOutDate": "2027-04-13", "membershipTier": "PREMIUM" }
 ```
 
-### Response `200`: `RoomDetail`
+### Response payload (`GET_ROOM_RESULT`, `status=OK`): `RoomDetail`
 Fields and types: `RoomDetail` in `common/02-shared-types.md`.
 
 ```json
@@ -502,21 +496,21 @@ Fields and types: `RoomDetail` in `common/02-shared-types.md`.
   }
 }
 ```
-### Errors
+### Errors (`status=ERROR`)
 
-| HTTP | Code | When |
+| httpStatus | Code | When |
 |---|---|---|
 | 400 | `VALIDATION_ERROR` | Malformed `roomId`, dates or `membershipTier` |
 | 404 | `RESOURCE_NOT_FOUND` | Unknown or **archived** room (PP-ROOM-S04 excludes archive storage from ordinary queries) |
-| 503 | `SERVICE_UNAVAILABLE` | Search service unavailable |
-| 401 / 403 / 429 | `PARTNER_UNAUTHENTICATED` / `PARTNER_FORBIDDEN` / `RATE_LIMITED` | Standard partner errors, see `common/01-conventions.md` (read limit: 120 requests per 60 s) |
+| 503 | `SERVICE_UNAVAILABLE` | Search service unavailable. Retryable. |
 
-**Error example (`404 RESOURCE_NOT_FOUND`)**
+**Error payload example (`RESOURCE_NOT_FOUND`)**
 
 ```json
 {
   "error": {
     "code": "RESOURCE_NOT_FOUND",
+    "httpStatus": 404,
     "message": "The room does not exist or has been archived.",
     "requestId": "a9c8b7d6-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
     "timestamp": "2026-12-01T03:00:05Z"

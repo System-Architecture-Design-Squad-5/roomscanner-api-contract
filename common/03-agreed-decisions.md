@@ -33,10 +33,12 @@ The SRS documents leave several details to the teams ("teams document fields, ac
 ---
 
 ### D-01 Target integration level and transports
-- **Decision:** The contract is written to **Ultimo** detail (typed fields + examples, TW-U04). Each operation lists its REST binding (Simplex/Medium) and its Kafka binding (Ultimo). The squad implements **one** binding per operation at Milestone 2, matching the selected level.
-- **Frontend levels:** both teams build an **Ultimo** frontend (headless components, `FE-U01`, `FE-U02`). Frontends call only their own backend, never the partner.
-- **Subsystem Architecture Independence (Common Req. §2 & §5):** Backend architecture levels are selected independently per team: **Customer Portal (CP)** uses a **Modular Monolith** (`BE-M01`–`BE-M08`), while **Provider Portal (PP)** uses **Microservices** (`BE-U01`–`BE-U09`). Both subsystems exchange the exact same Ultimo Kafka messages and REST payloads across the partner boundary.
-- **Rationale:** One schema across transports and subsystem architectures means upgrading or deploying either side never changes the contract data, and C4 diagrams show the same payloads at every level.
+- **Decision:** The squad integrates at **Ultimo** (`INT-U01` to `INT-U03`). **Every request, response and event between CP and PP is a Kafka message**; the contract defines no partner REST, webhook or WebSocket binding. Each operation is documented with typed fields and examples (TW-U04).
+- **Frontend levels:** both teams build an **Ultimo** frontend (headless components, `FE-U01`, `FE-U02`). Frontends call only their own backend over its REST API, never the partner.
+- **Subsystem Architecture Independence (Common Req. §2 & §5):** Backend architecture levels are selected independently per team: **Customer Portal (CP)** uses a **Modular Monolith** (`BE-M01`–`BE-M08`), while **Provider Portal (PP)** uses **Microservices** (`BE-U01`–`BE-U09`). Both exchange the same Kafka messages across the partner boundary (`PP-SEARCH-U02`, `CP-RATING-U01`: "whether CP is a modular monolith or microservices").
+- **Removed lower-tier operations:** PP-OP-12 (Simplex REST / Medium WebSocket event suggestions) is replaced by CP-OP-05 + PP-OP-13. CP-OP-03 (Simplex simulated order) has no Ultimo equivalent; the squad uses real sandbox payments. CP-OP-04 (booking-event webhook) is replaced by `rs.booking.events.v1`.
+- **Partner security:** SASL/SCRAM principals and topic ACLs replace the Medium partner token and webhook signature (`01-conventions.md` §4).
+- **Rationale:** Common Req. §7 states that Ultimo service integration uses Kafka request/response rather than duplicate REST implementations. One transport means one schema set (AsyncAPI), one security model and one retry policy.
 
 ### D-02 Unified amenity / service list
 - **Conflict:** CP-SEARCH-S02 lists *Free WiFi, Private Bathroom, Air-conditioning, Facilities for Disabled Guests*. PP-ROOM-S06 lists *Free Wifi, Kitchen, Washing Machine, Pets Allowed*.
@@ -75,7 +77,6 @@ The SRS documents leave several details to the teams ("teams document fields, ac
 ### D-07 Payment gateways per level
 | Level | Gateway | Payer (CP) | Beneficiary (PP) |
 |---|---|---|---|
-| Simplex | none (`SIMULATED`) | Issues a simulated order | Completes/cancels it via CP-OP-03 |
 | Medium | **PayPal Sandbox** | Orders API: capture to the **provider's PayPal sandbox merchant account** (direct customer-to-provider payment) | On cancellation, a **Payouts API** transfer from the provider account to the customer's PayPal email. This is a separate payment with its own reference (PP-MONEY-M02). |
 | Ultimo | **Stripe Sandbox with Connect** (separate charges and transfers) | PaymentIntent with `capture_method=manual` → **authorize**, then **capture** into the platform balance (held) | On approval: **release** via a Transfer to the provider's connected account (`source_transaction` = charge). The provider's connected account then makes a **Payout** to bank. On cancellation: **refund** the charge. |
 - **Open question:** Does escrow fully replace direct payment at Ultimo? PP §2.6.3 says Ultimo requires escrow, but `PP-MONEY-U01` calls it optional for bookings using that flow. The lecturer's M1 bonus note does not resolve the conflict. Until confirmed, the contract documents both `DIRECT` (PayPal) and `ESCROW` (Stripe); `PaymentInfo.mode` identifies the flow for each booking.
@@ -118,7 +119,7 @@ A confirmed, ongoing stay with no review appears in groups 1 and 2. CP decides h
 ### D-12 Event suggestions: ranking and the two-month rule
 - **Candidates (`PP-EVENT-S02`, `CP-EVENT-M02`):** Active branches in the event's city and country with at least one available room for the event dates.
 - **Rank:** Highest CP `overallAverage` first, then most `totalReviews`, lowest `lowestPricePerNight`, and ascending `branchId`. Branches with no reviews rank after rated ones. Take at most one branch per `providerId`. If fewer than two qualify, return what is available, with a `reason`.
-- **Missing statistics:** If a candidate's statistics are unavailable and not cached, return `503 SERVICE_UNAVAILABLE` (or the WebSocket equivalent), or keep the Ultimo notification scheduled for retry. Missing statistics are not a zero rating or evidence that no rooms are available.
+- **Missing statistics:** If a candidate's statistics are unavailable and not cached, PP keeps the notification scheduled and retries it. Missing statistics are not a zero rating or evidence that no rooms are available.
 - **Two-month rule (Ultimo, CP-EVENT-U03, PP-EVENT-U02):**
   - `notificationWindowStart = (eventStartDate − 2 calendar months − 1 day)` at 00:00 in the event's time zone. This reproduces the SRS worked example: an event starting **12 Apr 2027** gives a window start of **11 Feb 2027**.
   - Favorited **on or after** the window start, and before the event ends → PP publishes **immediately**.

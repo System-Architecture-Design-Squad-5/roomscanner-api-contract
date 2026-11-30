@@ -16,40 +16,24 @@ import tempfile
 import unittest
 
 import jsonschema
-from openapi_spec_validator import validate
 import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = ["specs/openapi/provider-portal-partner-api.yaml",
-         "specs/openapi/customer-portal-partner-api.yaml",
-         "specs/asyncapi/roomscanner-kafka.yaml"]
+FILES = ["specs/asyncapi/roomscanner-kafka.yaml"]
 DOCS = {name: yaml.safe_load((ROOT / name).read_text(encoding="utf-8")) for name in FILES}
-ASYNC = DOCS[FILES[2]]
+ASYNC = DOCS[FILES[0]]
 MESSAGES = ASYNC["components"]["messages"]
 
 
 def validator(doc, schema):
-    # OpenAPI 3.0 schema features used here are compatible with Draft 4.
+    # The generated schemas use JSON Schema Draft 4 features only.
     return jsonschema.Draft4Validator({"components": doc["components"], "allOf": [schema]},
                                      format_checker=jsonschema.FormatChecker())
 
 
 def example(message, index=0):
     return copy.deepcopy(MESSAGES[message]["examples"][index]["payload"])
-
-
-def rest_examples(node, path="$", doc=None):
-    if isinstance(node, dict):
-        if "schema" in node and isinstance(node.get("examples"), dict):
-            for name, item in node["examples"].items():
-                if isinstance(item, dict) and "value" in item:
-                    yield path + "/" + name, node["schema"], item["value"]
-        for key, value in node.items():
-            yield from rest_examples(value, path + "/" + str(key))
-    elif isinstance(node, list):
-        for index, value in enumerate(node):
-            yield from rest_examples(value, path + "/" + str(index))
 
 
 def objects(node):
@@ -71,33 +55,17 @@ class ContractValidation(unittest.TestCase):
         self.assertFalse(validator(ASYNC, MESSAGES[message]["payload"]).is_valid(data),
                          f"Malformed {message} accepted: {data}")
 
-    def test_openapi_structure_and_authentication(self):
-        for path in FILES[:2]:
-            doc = DOCS[path]
-            with self.subTest(file=path):
-                validate(doc)
-                bearer = doc["components"]["securitySchemes"]["partnerBearer"]
-                self.assertEqual((bearer["type"], bearer["scheme"]), ("http", "bearer"))
-                for item in doc["paths"].values():
-                    for method, op in item.items():
-                        if method not in {"get", "post", "put", "patch", "delete"}:
-                            continue
-                        if op["operationId"] == "issuePartnerToken":
-                            self.assertEqual(op["security"], [])
-                            self.assertIn("application/json", op["requestBody"]["content"])
-                        else:
-                            self.assertEqual(op["security"][0]["partnerBearer"], [])
-                            self.assertTrue(op["x-required-scopes"])
+    def test_kafka_is_the_only_partner_transport(self):
+        self.assertFalse((ROOT / "specs/openapi").exists(), "The contract defines no partner REST API.")
+        self.assertEqual(ASYNC["servers"]["squadBroker"]["protocol"], "kafka-secure")
+        self.assertNotIn("TokenRequest", ASYNC["components"]["schemas"])
 
     def test_every_embedded_example(self):
         count = 0
         for path, doc in DOCS.items():
-            if "openapi" in doc:
-                examples = rest_examples(doc)
-            else:
-                examples = ((name + "/" + ex["name"], msg["payload"], ex["payload"])
-                            for name, msg in doc["components"]["messages"].items()
-                            for ex in msg.get("examples", []))
+            examples = ((name + "/" + ex["name"], msg["payload"], ex["payload"])
+                        for name, msg in doc["components"]["messages"].items()
+                        for ex in msg.get("examples", []))
             for name, schema, data in examples:
                 count += 1
                 with self.subTest(file=path, example=name):
@@ -201,8 +169,7 @@ class ContractValidation(unittest.TestCase):
         self.assert_invalid("EventFavoriteChanged", data)
 
     def test_medium_beneficiary_refund_is_exclusive_and_referenced(self):
-        doc = DOCS[FILES[0]]
-        check = validator(doc, doc["components"]["schemas"]["Error"])
+        check = validator(ASYNC, ASYNC["components"]["schemas"]["Error"])
         base = {"code": "QUOTE_EXPIRED", "message": "m", "requestId": "r", "timestamp": "2026-12-01T03:00:01Z"}
         ok = dict(base, refundRequiredByPayer=False, refundIssuedByBeneficiary=True,
                   returnPaymentReference="PAYPAL-REFUND-TEST", returnPaymentStatus="SUCCEEDED")
@@ -221,8 +188,7 @@ class ContractValidation(unittest.TestCase):
             self.assertFalse(check.is_valid({"error": invalid}), invalid)
 
     def test_refund_flags_are_not_allowed_on_conflicts_or_uncertain_outcomes(self):
-        doc = DOCS[FILES[0]]
-        check = validator(doc, doc["components"]["schemas"]["Error"])
+        check = validator(ASYNC, ASYNC["components"]["schemas"]["Error"])
         error = {"message": "m", "requestId": "r", "timestamp": "2026-12-01T03:00:01Z"}
         for code in ("ORDER_ALREADY_BOUND", "QUOTE_ALREADY_CONSUMED", "PAYMENT_ALREADY_BOUND", "IDEMPOTENCY_CONFLICT",
                      "PAYMENT_REFERENCE_MISMATCH", "PAYMENT_NOT_CAPTURED", "SERVICE_UNAVAILABLE"):
@@ -278,9 +244,6 @@ class ContractValidation(unittest.TestCase):
                     self.assertLessEqual(request["payload"]["payment"]["paidAt"], request["timestamp"])
 
     def test_order_reconciliation_binding_is_available(self):
-        doc = DOCS[FILES[0]]
-        operation = doc["paths"]["/customers/{customerId}/bookings"]["get"]
-        self.assertTrue(any(p.get("name") == "orderId" for p in operation["parameters"]))
         payload = ASYNC["components"]["schemas"]["ListBookingsRequest"]
         self.assertIn("orderId", payload["properties"])
 
@@ -415,17 +378,29 @@ class ContractValidation(unittest.TestCase):
         self.assertGreater(count, 0)
         print(f"Validated {count} complete Markdown Kafka examples and all fenced JSON syntax.")
 
-    def test_partner_operations_expose_authorization_and_write_conflicts(self):
-        for doc in (DOCS[path] for path in FILES[:2]):
-            for item in doc["paths"].values():
-                for method, operation in item.items():
-                    if method not in {"get", "post", "patch"} or operation["operationId"] == "issuePartnerToken":
-                        continue
-                    self.assertIn("403", operation["responses"])
-                    if any(p.get("$ref", "").endswith("/IdempotencyKey") for p in operation["parameters"]):
-                        response = operation["responses"]["409"]
-                        codes = {ex["value"]["error"]["code"] for ex in response["content"]["application/json"]["examples"].values()}
-                        self.assertIn("IDEMPOTENCY_CONFLICT", codes)
+    def test_every_reply_type_has_ok_and_error_examples(self):
+        seen = {}
+        for message in MESSAGES.values():
+            for ex in message.get("examples", []):
+                data = ex["payload"]
+                if "status" in data:
+                    seen.setdefault(data["type"], set()).add(data["status"])
+                    if data["status"] == "ERROR":
+                        self.assertIn("httpStatus", data["payload"]["error"])
+        request_types = {ex["payload"]["type"] for message in MESSAGES.values()
+                         for ex in message.get("examples", []) if "replyTo" in ex["payload"]}
+        for type_ in request_types:
+            with self.subTest(type=type_):
+                self.assertEqual(seen.get(type_ + "_RESULT"), {"OK", "ERROR"})
+
+    def test_writes_document_idempotency_conflicts(self):
+        codes = {}
+        for ex in MESSAGES["BookingResponse"]["examples"]:
+            data = ex["payload"]
+            if data["status"] == "ERROR":
+                codes.setdefault(data["type"], set()).add(data["payload"]["error"]["code"])
+        for type_ in ("CREATE_QUOTE_RESULT", "CREATE_BOOKING_RESULT", "CANCEL_BOOKING_RESULT"):
+            self.assertIn("IDEMPOTENCY_CONFLICT", codes.get(type_, set()), type_)
 
     def test_example_price_arithmetic(self):
         samples = list(DOCS.items())

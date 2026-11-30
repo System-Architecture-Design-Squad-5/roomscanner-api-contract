@@ -5,7 +5,7 @@ info:
   title: RoomScanner Squad - Kafka Integration (PP Microservices <-> CP Modular Monolith)
   version: 1.0.0
   description: |-
-    Kafka bindings of the squad API contract at Ultimo (INT-U01 to INT-U03). Provider Portal (PP) runs a Microservices architecture (BE-U01 to BE-U09), while Customer Portal (CP) runs a Modular Monolith architecture (BE-M01 to BE-M08) via PartnerIntegrationModule. Operations are described from the Provider Portal's point of view: `receive` operations are served by PP, `send` operations are produced by PP. The Customer Portal performs the mirror operation on each channel.
+    The squad API contract between Provider Portal and Customer Portal. Kafka is the only CP <-> PP transport (INT-U01 to INT-U03). Provider Portal (PP) runs a Microservices architecture (BE-U01 to BE-U09), while Customer Portal (CP) runs a Modular Monolith architecture (BE-M01 to BE-M08) via PartnerIntegrationModule. Operations are described from the Provider Portal's point of view: `receive` operations are served by PP, `send` operations are produced by PP. The Customer Portal performs the mirror operation on each channel.
 
     Every message uses the envelope in `common/04-kafka.md` Section 1. Requests carry `replyTo`; responses copy the request's `correlationId` (INT-U02). A resend keeps the `correlationId`, gets a new `messageId` and increments `attempt` (INT-U03). Delivery is at-least-once and responders are idempotent.
 defaultContentType: application/json
@@ -1020,6 +1020,117 @@ components:
                 totalReviews: 41
                 source: CP
                 asOf: '2026-11-20T10:40:00Z'
+      - name: cityOutsideSubregion
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b110
+          correlationId: c0ffee00-0000-4000-8000-000000000001
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: SEARCH_PROVIDERS_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:00:01Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-000000000001
+          payload:
+            error:
+              code: CITY_OUTSIDE_SUBREGION
+              httpStatus: 400
+              message: Paris is not served by this squad.
+              requestId: e1a2b3c4-0000-4000-8000-000000000001
+              timestamp: '2026-12-01T03:00:01Z'
+      - name: invalidCursor
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b111
+          correlationId: c0ffee00-0000-4000-8000-000000000001
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: SEARCH_PROVIDERS_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:00:01Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-000000000001
+          payload:
+            error:
+              code: INVALID_CURSOR
+              httpStatus: 400
+              message: The cursor is invalid or has expired. Restart the search.
+              requestId: e1a2b3c4-0000-4000-8000-000000000001
+              timestamp: '2026-12-01T03:00:01Z'
+      - name: searchUnavailable
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b112
+          correlationId: c0ffee00-0000-4000-8000-000000000001
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: SEARCH_PROVIDERS_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:00:01Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-000000000001
+          payload:
+            error:
+              code: SERVICE_UNAVAILABLE
+              httpStatus: 503
+              message: The search shard is temporarily unavailable.
+              requestId: e1a2b3c4-0000-4000-8000-000000000001
+              timestamp: '2026-12-01T03:00:01Z'
+      - name: branchNotFound
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b113
+          correlationId: c0ffee00-0000-4000-8000-00000000b100
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: GET_BRANCH_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:00:01Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-00000000b100
+          payload:
+            error:
+              code: RESOURCE_NOT_FOUND
+              httpStatus: 404
+              message: The branch does not exist or has been archived.
+              requestId: e1a2b3c4-0000-4000-8000-00000000b100
+              timestamp: '2026-12-01T03:00:01Z'
+      - name: listRoomsValidation
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b114
+          correlationId: c0ffee00-0000-4000-8000-00000000b101
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: LIST_ROOMS_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:00:01Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-00000000b101
+          payload:
+            error:
+              code: VALIDATION_ERROR
+              httpStatus: 400
+              message: The request contains invalid fields.
+              details:
+              - field: rooms
+                issue: must be at least 1
+              requestId: e1a2b3c4-0000-4000-8000-00000000b101
+              timestamp: '2026-12-01T03:00:01Z'
+      - name: roomNotFound
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b115
+          correlationId: c0ffee00-0000-4000-8000-00000000b102
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: GET_ROOM_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:00:01Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-00000000b102
+          payload:
+            error:
+              code: RESOURCE_NOT_FOUND
+              httpStatus: 404
+              message: The room does not exist or has been archived.
+              requestId: e1a2b3c4-0000-4000-8000-00000000b102
+              timestamp: '2026-12-01T03:00:01Z'
     BookingRequest:
       name: BookingRequest
       title: Booking request
@@ -2066,6 +2177,499 @@ components:
             eligible: false
             reason: BEFORE_STAY_START
             evaluatedAt: '2027-04-09T10:00:00Z'
+      - name: quoteInsufficient
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b116
+          correlationId: c0ffee00-0000-4000-8000-00000000b106
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: CREATE_QUOTE_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:00:01Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-00000000b106
+          payload:
+            error:
+              code: INSUFFICIENT_AVAILABILITY
+              httpStatus: 409
+              message: Only 1 room is available for these dates.
+              availableQuantity: 1
+              requestId: e1a2b3c4-0000-4000-8000-00000000b106
+              timestamp: '2026-12-01T03:00:01Z'
+      - name: quoteIdempotencyConflict
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b117
+          correlationId: c0ffee00-0000-4000-8000-00000000b106
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: CREATE_QUOTE_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:00:01Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-00000000b106
+          payload:
+            error:
+              code: IDEMPOTENCY_CONFLICT
+              httpStatus: 409
+              message: This idempotencyKey was already used with a different payload.
+              requestId: e1a2b3c4-0000-4000-8000-00000000b106
+              timestamp: '2026-12-01T03:00:01Z'
+      - name: quoteQuantity
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b118
+          correlationId: c0ffee00-0000-4000-8000-00000000b106
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: CREATE_QUOTE_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:00:01Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-00000000b106
+          payload:
+            error:
+              code: BOOKING_QUANTITY_EXCEEDS_GUESTS
+              httpStatus: 422
+              message: Requested room quantity (4) must not exceed adults + children (3).
+              details:
+              - field: quantity
+                issue: must be <= adults + children
+              requestId: e1a2b3c4-0000-4000-8000-00000000b106
+              timestamp: '2026-12-01T03:00:01Z'
+      - name: quoteOccupancy
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b119
+          correlationId: c0ffee00-0000-4000-8000-00000000b106
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: CREATE_QUOTE_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:00:01Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-00000000b106
+          payload:
+            error:
+              code: OCCUPANCY_EXCEEDED
+              httpStatus: 422
+              message: 5 guests exceed the capacity of 2 rooms x 2 guests.
+              requestId: e1a2b3c4-0000-4000-8000-00000000b106
+              timestamp: '2026-12-01T03:00:01Z'
+      - name: quoteMembershipUnavailable
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b11a
+          correlationId: c0ffee00-0000-4000-8000-00000000b106
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: CREATE_QUOTE_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:00:01Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-00000000b106
+          payload:
+            error:
+              code: MEMBERSHIP_VERIFICATION_UNAVAILABLE
+              httpStatus: 503
+              message: Premium membership could not be verified. Retry or quote as Standard.
+              requestId: e1a2b3c4-0000-4000-8000-00000000b106
+              timestamp: '2026-12-01T03:00:01Z'
+      - name: eligibilityChanged
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b11b
+          correlationId: a3f1b2c4-5d6e-4f70-8192-a3b4c5d6e7f8
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: CREATE_BOOKING_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:02:12Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-000000000003
+          payload:
+            error:
+              code: MEMBERSHIP_ELIGIBILITY_CHANGED
+              httpStatus: 409
+              message: Premium eligibility changed before booking creation. Request a new quote.
+              refundRequiredByPayer: true
+              requestId: e1a2b3c4-0000-4000-8000-000000000003
+              timestamp: '2026-12-01T03:02:12Z'
+      - name: mediumRefundedByProvider
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b11c
+          correlationId: a3f1b2c4-5d6e-4f70-8192-a3b4c5d6e7f8
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: CREATE_BOOKING_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:02:12Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-000000000003
+          payload:
+            error:
+              code: QUOTE_EXPIRED
+              httpStatus: 409
+              message: The price quote has expired. Your PayPal payment has been refunded by the provider. Request a new quote.
+              refundRequiredByPayer: false
+              refundIssuedByBeneficiary: true
+              returnPaymentReference: PAYPAL-REFUND-TEST
+              returnPaymentStatus: SUCCEEDED
+              requestId: e1a2b3c4-0000-4000-8000-000000000003
+              timestamp: '2026-12-01T03:02:12Z'
+      - name: quoteMismatch
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b11d
+          correlationId: a3f1b2c4-5d6e-4f70-8192-a3b4c5d6e7f8
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: CREATE_BOOKING_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:02:12Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-000000000003
+          payload:
+            error:
+              code: QUOTE_MISMATCH
+              httpStatus: 409
+              message: The booking dates do not match the quote. Request a new quote.
+              refundRequiredByPayer: true
+              requestId: e1a2b3c4-0000-4000-8000-000000000003
+              timestamp: '2026-12-01T03:02:12Z'
+      - name: bookingInsufficient
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b11e
+          correlationId: a3f1b2c4-5d6e-4f70-8192-a3b4c5d6e7f8
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: CREATE_BOOKING_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:02:12Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-000000000003
+          payload:
+            error:
+              code: INSUFFICIENT_AVAILABILITY
+              httpStatus: 409
+              message: The held rooms are no longer available.
+              refundRequiredByPayer: true
+              requestId: e1a2b3c4-0000-4000-8000-000000000003
+              timestamp: '2026-12-01T03:02:12Z'
+      - name: paymentBound
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b11f
+          correlationId: a3f1b2c4-5d6e-4f70-8192-a3b4c5d6e7f8
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: CREATE_BOOKING_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:02:12Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-000000000003
+          payload:
+            error:
+              code: PAYMENT_ALREADY_BOUND
+              httpStatus: 409
+              message: The payment is already bound to a booking. Reconcile the CP order; do not refund it automatically.
+              refundRequiredByPayer: false
+              requestId: e1a2b3c4-0000-4000-8000-000000000003
+              timestamp: '2026-12-01T03:02:12Z'
+      - name: orderBound
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b120
+          correlationId: a3f1b2c4-5d6e-4f70-8192-a3b4c5d6e7f8
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: CREATE_BOOKING_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:02:12Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-000000000003
+          payload:
+            error:
+              code: ORDER_ALREADY_BOUND
+              httpStatus: 409
+              message: This CP order is already bound to a booking. Reconcile it with PP-OP-08 (orderId).
+              refundRequiredByPayer: false
+              requestId: e1a2b3c4-0000-4000-8000-000000000003
+              timestamp: '2026-12-01T03:02:12Z'
+      - name: quoteConsumed
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b121
+          correlationId: a3f1b2c4-5d6e-4f70-8192-a3b4c5d6e7f8
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: CREATE_BOOKING_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:02:12Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-000000000003
+          payload:
+            error:
+              code: QUOTE_ALREADY_CONSUMED
+              httpStatus: 409
+              message: This quote was already used by another booking.
+              refundRequiredByPayer: false
+              requestId: e1a2b3c4-0000-4000-8000-000000000003
+              timestamp: '2026-12-01T03:02:12Z'
+      - name: bookingIdempotencyConflict
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b122
+          correlationId: a3f1b2c4-5d6e-4f70-8192-a3b4c5d6e7f8
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: CREATE_BOOKING_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:02:12Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-000000000003
+          payload:
+            error:
+              code: IDEMPOTENCY_CONFLICT
+              httpStatus: 409
+              message: This idempotencyKey was used with a different payload.
+              refundRequiredByPayer: false
+              requestId: e1a2b3c4-0000-4000-8000-000000000003
+              timestamp: '2026-12-01T03:02:12Z'
+      - name: bookingQuantity
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b123
+          correlationId: a3f1b2c4-5d6e-4f70-8192-a3b4c5d6e7f8
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: CREATE_BOOKING_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:02:12Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-000000000003
+          payload:
+            error:
+              code: BOOKING_QUANTITY_EXCEEDS_GUESTS
+              httpStatus: 422
+              message: Requested room quantity (4) must not exceed adults + children (3).
+              details:
+              - field: quantity
+                issue: must be <= adults + children
+              refundRequiredByPayer: true
+              requestId: e1a2b3c4-0000-4000-8000-000000000003
+              timestamp: '2026-12-01T03:02:12Z'
+      - name: bookingOccupancy
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b124
+          correlationId: a3f1b2c4-5d6e-4f70-8192-a3b4c5d6e7f8
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: CREATE_BOOKING_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:02:12Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-000000000003
+          payload:
+            error:
+              code: OCCUPANCY_EXCEEDED
+              httpStatus: 422
+              message: 5 guests exceed the capacity of 2 rooms x 2 guests.
+              refundRequiredByPayer: true
+              requestId: e1a2b3c4-0000-4000-8000-000000000003
+              timestamp: '2026-12-01T03:02:12Z'
+      - name: paymentNotCaptured
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b125
+          correlationId: a3f1b2c4-5d6e-4f70-8192-a3b4c5d6e7f8
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: CREATE_BOOKING_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:02:12Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-000000000003
+          payload:
+            error:
+              code: PAYMENT_NOT_CAPTURED
+              httpStatus: 422
+              message: PaymentIntent pi_3QAbCdTEST0001 has no successful capture to return.
+              refundRequiredByPayer: false
+              requestId: e1a2b3c4-0000-4000-8000-000000000003
+              timestamp: '2026-12-01T03:02:12Z'
+      - name: paymentReferenceMismatch
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b126
+          correlationId: a3f1b2c4-5d6e-4f70-8192-a3b4c5d6e7f8
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: CREATE_BOOKING_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:02:12Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-000000000003
+          payload:
+            error:
+              code: PAYMENT_REFERENCE_MISMATCH
+              httpStatus: 422
+              message: chargeReference does not belong to the submitted PaymentIntent.
+              refundRequiredByPayer: false
+              requestId: e1a2b3c4-0000-4000-8000-000000000003
+              timestamp: '2026-12-01T03:02:12Z'
+      - name: paymentAmountMismatch
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b127
+          correlationId: a3f1b2c4-5d6e-4f70-8192-a3b4c5d6e7f8
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: CREATE_BOOKING_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:02:12Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-000000000003
+          payload:
+            error:
+              code: PAYMENT_AMOUNT_MISMATCH
+              httpStatus: 422
+              message: Paid amount 12000 does not equal the quote total 12750.
+              refundRequiredByPayer: true
+              requestId: e1a2b3c4-0000-4000-8000-000000000003
+              timestamp: '2026-12-01T03:02:12Z'
+      - name: bookingUnavailable
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b128
+          correlationId: a3f1b2c4-5d6e-4f70-8192-a3b4c5d6e7f8
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: CREATE_BOOKING_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:02:12Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-000000000003
+          payload:
+            error:
+              code: SERVICE_UNAVAILABLE
+              httpStatus: 503
+              message: The booking service is temporarily unavailable. Resend with the same idempotencyKey.
+              refundRequiredByPayer: false
+              requestId: e1a2b3c4-0000-4000-8000-000000000003
+              timestamp: '2026-12-01T03:02:12Z'
+      - name: bookingMembershipUnavailable
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b129
+          correlationId: a3f1b2c4-5d6e-4f70-8192-a3b4c5d6e7f8
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: CREATE_BOOKING_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:02:12Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-000000000003
+          payload:
+            error:
+              code: MEMBERSHIP_VERIFICATION_UNAVAILABLE
+              httpStatus: 503
+              message: Premium membership could not be verified. Resend with the same idempotencyKey.
+              refundRequiredByPayer: false
+              requestId: e1a2b3c4-0000-4000-8000-000000000003
+              timestamp: '2026-12-01T03:02:12Z'
+      - name: bookingNotFound
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b12a
+          correlationId: c0ffee00-0000-4000-8000-00000000b107
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: GET_BOOKING_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:00:01Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-00000000b107
+          payload:
+            error:
+              code: RESOURCE_NOT_FOUND
+              httpStatus: 404
+              message: The booking does not exist.
+              requestId: e1a2b3c4-0000-4000-8000-00000000b107
+              timestamp: '2026-12-01T03:00:01Z'
+      - name: listInvalidCursor
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b12b
+          correlationId: c0ffee00-0000-4000-8000-00000000b108
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: LIST_BOOKINGS_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:00:01Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-00000000b108
+          payload:
+            error:
+              code: INVALID_CURSOR
+              httpStatus: 400
+              message: The cursor is invalid or has expired. Restart the list.
+              requestId: e1a2b3c4-0000-4000-8000-00000000b108
+              timestamp: '2026-12-01T03:00:01Z'
+      - name: cancelStateConflict
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b12c
+          correlationId: c0ffee00-0000-4000-8000-00000000b109
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: CANCEL_BOOKING_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:00:01Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-00000000b109
+          payload:
+            error:
+              code: STATE_CONFLICT
+              httpStatus: 409
+              message: The booking is already CANCELLED.
+              requestId: e1a2b3c4-0000-4000-8000-00000000b109
+              timestamp: '2026-12-01T03:00:01Z'
+      - name: cancelWindowClosed
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b12d
+          correlationId: c0ffee00-0000-4000-8000-00000000b109
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: CANCEL_BOOKING_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:00:01Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-00000000b109
+          payload:
+            error:
+              code: CANCELLATION_WINDOW_CLOSED
+              httpStatus: 409
+              message: Customers can cancel only before the check-in date.
+              requestId: e1a2b3c4-0000-4000-8000-00000000b109
+              timestamp: '2026-12-01T03:00:01Z'
+      - name: cancelIdempotencyConflict
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b12e
+          correlationId: c0ffee00-0000-4000-8000-00000000b109
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: CANCEL_BOOKING_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:00:01Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-00000000b109
+          payload:
+            error:
+              code: IDEMPOTENCY_CONFLICT
+              httpStatus: 409
+              message: This idempotencyKey was already used with a different payload.
+              requestId: e1a2b3c4-0000-4000-8000-00000000b109
+              timestamp: '2026-12-01T03:00:01Z'
+      - name: eligibilityNotFound
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b12f
+          correlationId: c0ffee00-0000-4000-8000-00000000b10a
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: GET_ELIGIBILITY_RESULT
+          schemaVersion: '1.0'
+          source: PP
+          timestamp: '2026-12-01T03:00:01Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-00000000b10a
+          payload:
+            error:
+              code: RESOURCE_NOT_FOUND
+              httpStatus: 404
+              message: The booking does not exist.
+              requestId: e1a2b3c4-0000-4000-8000-00000000b10a
+              timestamp: '2026-12-01T03:00:01Z'
     BookingStatusEvent:
       name: BookingStatusEvent
       title: Booking status event
@@ -3002,6 +3606,24 @@ components:
                 text: Lovely hosts and a great breakfast.
                 createdAt: '2026-10-02T08:00:00Z'
                 updatedAt: '2026-10-02T08:00:00Z'
+      - name: shardUnavailable
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b130
+          correlationId: 0c4a7d22-0000-4000-8000-00000000c0aa
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: GET_RATING_STATISTICS_RESULT
+          schemaVersion: '1.0'
+          source: CP
+          timestamp: '2026-12-01T03:00:01Z'
+          status: ERROR
+          causationId: 0c4a7d22-0000-4000-8000-00000000c001
+          payload:
+            error:
+              code: SERVICE_UNAVAILABLE
+              httpStatus: 503
+              message: Rating statistics shard is temporarily unavailable.
+              requestId: 0c4a7d22-0000-4000-8000-00000000c001
+              timestamp: '2026-12-01T03:00:01Z'
     MembershipRequest:
       name: MembershipRequest
       title: Membership request
@@ -3163,6 +3785,24 @@ components:
             status: ACTIVE
             validFrom: '2026-08-01T00:00:00Z'
             validUntil: '2027-08-01T00:00:00Z'
+      - name: customerNotFound
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b131
+          correlationId: c0ffee00-0000-4000-8000-000000000009
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: GET_MEMBERSHIP_RESULT
+          schemaVersion: '1.0'
+          source: CP
+          timestamp: '2026-12-01T03:00:01Z'
+          status: ERROR
+          causationId: e1a2b3c4-0000-4000-8000-000000000009
+          payload:
+            error:
+              code: RESOURCE_NOT_FOUND
+              httpStatus: 404
+              message: Customer 7d1e2f30-0000-4000-8000-000000000901 was not found.
+              requestId: e1a2b3c4-0000-4000-8000-000000000009
+              timestamp: '2026-12-01T03:00:01Z'
     EventFavoriteChanged:
       name: EventFavoriteChanged
       title: Event favorite changed
@@ -4475,7 +5115,8 @@ components:
                 $ref: '#/components/schemas/ErrorDetail'
             httpStatus:
               type: integer
-              description: 'Kafka responses only: equivalent HTTP status'
+              description: HTTP-style status class (400-599). Required on every Kafka ERROR reply; drives resend decisions
+                and frontend mapping.
             refundRequiredByPayer:
               type: boolean
               description: 'CreateBooking only: CP must refund a payment it already captured (Ultimo ESCROW, Decision D-14)'
@@ -4495,7 +5136,7 @@ components:
               minimum: 0
             requestId:
               type: string
-              description: Echo of X-Request-Id or the Kafka messageId
+              description: messageId of the request attempt this error answers
             timestamp:
               type: string
               format: date-time
@@ -5372,7 +6013,7 @@ components:
         - validUntil
     SearchProvidersRequest:
       type: object
-      description: Kafka payload equivalent of the PP-OP-01 query parameters.
+      description: PP-OP-01 request payload.
       properties:
         city:
           type: string

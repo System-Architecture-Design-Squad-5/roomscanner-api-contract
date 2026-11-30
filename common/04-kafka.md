@@ -1,17 +1,17 @@
-# 04: Kafka Integration (Ultimo)
+# 04: Kafka Integration
 
-These are the Kafka rules between CP and PP: paired topics, correlation and retries (`INT-U01` to `INT-U03`). The [PMS draft](../pms/PMS-cross-ecosystem-draft.md) proposes separate cross-squad rules pending partner agreement. Inside PP, `BE-U02` applies to microservice messaging. CP modules call each other in-process through external interfaces and DTOs (`BE-M03` to `BE-M06`).
+Kafka is the **only** transport between CP and PP. These are its rules: paired topics, correlation and retries (`INT-U01` to `INT-U03`). The [PMS draft](../pms/PMS-cross-ecosystem-draft.md) proposes separate cross-squad rules pending partner agreement. Inside PP, `BE-U02` applies to microservice messaging. CP modules call each other in-process through external interfaces and DTOs (`BE-M03` to `BE-M06`).
 
 ## 1. Message envelope
 
-Every Kafka message value is a JSON envelope. The `payload` uses the REST operation's fields and types. For requests, merge path identifiers, query parameters and any JSON body into one object (for example, `CANCEL_BOOKING` adds the REST path's `bookingId` to `CancelBookingRequest`). Success payloads equal the REST response body; Kafka errors additionally require `error.httpStatus`.
+Every Kafka message value is a JSON envelope. Each operation page defines its request and response `payload` fields, and the [AsyncAPI file](../specs/asyncapi/roomscanner-kafka.yaml) holds the same schemas. Error payloads use the [standard error body](01-conventions.md#5-error-format), which always includes `error.httpStatus`.
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | messageId | string (UUID) | yes | Unique per message. A resend gets a **new** messageId. |
 | correlationId | string (UUID) | yes | Set by the requester. Copied unchanged into the response, and kept the same on every resend. |
-| traceId | string (UUID) | yes | Business-flow trace shared by related logical requests/events. Maps to `X-Trace-Id`; never a pending-request or deduplication key. |
-| idempotencyKey | string (UUID) | CREATE_QUOTE / CREATE_BOOKING / CANCEL_BOOKING only | Stable write identity scoped to authenticated partner + operation; unchanged on resend or transport retry. Maps to `Idempotency-Key`. |
+| traceId | string (UUID) | yes | Business-flow trace shared by related logical requests/events; never a pending-request or deduplication key. |
+| idempotencyKey | string (UUID) | CREATE_QUOTE / CREATE_BOOKING / CANCEL_BOOKING only | Stable write identity scoped to authenticated partner + operation; unchanged on resend or transport retry. |
 | causationId | string (UUID) | required on responses | messageId of the request attempt that caused this response; optional on requests/events |
 | type | string | yes | Operation type, e.g. `CREATE_BOOKING`, `CREATE_BOOKING_RESULT` |
 | schemaVersion | string | yes | `"1.0"` |
@@ -72,7 +72,7 @@ The `payload` above is abridged; a real `CREATE_BOOKING_RESULT` payload is the f
 
 ### 1.2 Response envelope (business error)
 
-The `payload` is the standard error body from `01-conventions.md` Section 5. The `httpStatus` field inside `error` carries the equivalent HTTP status, so the requester can map the error to its own REST response without a lookup table.
+The `payload` is the standard error body from `01-conventions.md` Section 5. The `httpStatus` field inside `error` carries the equivalent HTTP status, so the requester can decide whether to resend and map the error to its own frontend response without a lookup table.
 
 ```json
 {
@@ -125,9 +125,9 @@ Naming: `rs.<domain>.<channel>.v<major>`. Each request topic is paired with a re
 2. It produces to the request topic, with `replyTo` set to the paired response topic.
 3. The responder validates the authenticated producer, message type and paired `replyTo`, then returns the **same** `correlationId` and `traceId`. `causationId` identifies the transport attempt that caused this response.
 4. The requester's **dedicated response consumer** resolves the expected request type and looks up `pending:{source}:{type}:{correlationId}`. It verifies response type, producer and trace before applying it:
-   - found and still waiting -> handle retryable errors under §4 without completing the call. For a final result, persist it in the shared pending record and notify `waiterInstanceId`. Any reply consumer may receive the response, so the owning HTTP instance must also be able to read that stored result if a notification is missed. Delete the key after the waiter consumes the result, or let its TTL expire.
+   - found and still waiting -> handle retryable errors under §4 without completing the call. For a final result, persist it in the shared pending record and notify `waiterInstanceId`. Any reply consumer may receive the response, so the instance holding the waiting frontend request must also be able to read that stored result if a notification is missed. Delete the key after the waiter consumes the result, or let its TTL expire.
    - not found (late duplicate) -> log it and ignore it.
-5. A successful business result returns `status: OK`. A business rejection, including a validation error, returns `status: ERROR`. Infrastructure failures can cause a timeout. Late results are retained/reconciled by business identity; an expired HTTP waiter does not undo a committed booking.
+5. A successful business result returns `status: OK`. A business rejection, including a validation error, returns `status: ERROR`. Infrastructure failures can cause a timeout. Late results are retained/reconciled by business identity; an expired frontend waiter does not undo a committed booking.
 
 ## 4. Resend policy (INT-U03)
 
@@ -177,3 +177,13 @@ Naming: `rs.<domain>.<channel>.v<major>`. Each request topic is paired with a re
 
 - Listener: `SASL_SSL` with SCRAM-SHA-512. No anonymous access. Topic auto-creation is **disabled**, so topics exist only if their creator team made them.
 - Message payloads contain no passwords, tokens or card data.
+
+## 7. Testing the integration
+
+There is no partner REST API to call with curl or Postman. Test the Kafka exchanges in three ways:
+
+1. **End to end through your own REST API.** Call your portal's frontend-facing endpoint (for example CP's `/api/v1/customer/search/providers`, or a PP receptionist endpoint that shows rating statistics). It sends the Kafka request and waits for the reply.
+2. **Act as the partner.** Produce a request with a Kafka UI (Kafka UI, Redpanda Console or AKHQ next to the broker on Machine 4) or with `kcat`, logged in as the partner's principal (`cp-svc` to test PP, `pp-svc` to test CP), and watch the paired response topic for the same `correlationId`. Copy request messages from the AsyncAPI examples.
+3. **Automated tests and stubs.** Run a real broker in integration tests (Testcontainers, or `spring-kafka-test` embedded Kafka). Until the partner backend is live, a small stub can consume the request topic and reply with the AsyncAPI response examples.
+
+Each test should check the reply's `correlationId`, `causationId`, `type` and `status`, and that a resend keeps the `correlationId` and `idempotencyKey`.

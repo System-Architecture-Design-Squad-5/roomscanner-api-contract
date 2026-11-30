@@ -1,6 +1,6 @@
 # CP-01: Rating Statistics (provided by CP)
 
-**Owner:** Customer Portal · **Consumer:** Provider Portal · **Scope:** `rating:read`
+**Owner:** Customer Portal · **Consumer:** Provider Portal · **Transport:** Kafka `rs.rating-stats.request.v1` → `rs.rating-stats.response.v1` (PP produces as `pp-svc`, CP serves as `cp-svc`)
 **SRS:** PP-RATING-S01, M01, U01, U02 · CP-RATING-M03, U01, U02 · CP SRS §3 "Reviews and rating statistics" · **Decisions:** D-11, D-17
 
 Customer Portal is the authoritative owner of customer reviews and rating statistics (provider-level, per `CP-RATING` §2.6). Within CP's **Modular Monolith**, `PartnerIntegrationModule` delegates to `RatingModule` via `IRatingExternalService` (`RatingStatisticsExternalDto`).
@@ -11,12 +11,11 @@ Customer Portal is the authoritative owner of customer reviews and rating statis
 
 | Binding | Value |
 |---|---|
-| REST | `GET {CP}/api/v1/partner/providers/{providerId}/rating-statistics` |
-| Kafka (Ultimo) | PP → `rs.rating-stats.request.v1` (`type=GET_RATING_STATISTICS`, key `providerId`) · CP → `rs.rating-stats.response.v1` (`type=GET_RATING_STATISTICS_RESULT`, same `correlationId`) |
+| Kafka | PP → `rs.rating-stats.request.v1` (`type=GET_RATING_STATISTICS`, key `providerId`) · CP → `rs.rating-stats.response.v1` (`type=GET_RATING_STATISTICS_RESULT`, same `correlationId`) |
 
 Statistics are **on demand only**: no rating-change push and no real-time refresh (`PP-RATING-U02`, `CP-RATING-U01`).
 
-### Request
+### Request payload (`GET_RATING_STATISTICS`)
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `providerId` | string (uuid) | yes | Accommodation **provider** (reviews are per provider) |
@@ -26,11 +25,7 @@ Statistics are **on demand only**: no rating-change push and no real-time refres
 
 `overall` and `totalReviews` are always returned. `PRESET_OPTIONS` implies `SUBCATEGORIES`; requesting subcategories returns all three named subcategories. Without `PRESET_OPTIONS`, their `presetOptions` arrays are empty. `COMMENTS` includes the requested comment page; omit `comments` otherwise. Averages are omitted when the corresponding count is zero. The response example below shows only the Service entry to keep it readable; real requests for subcategories return Service, Friendliness and Room.
 
-**Request (REST)**
-
-`GET {CP}/api/v1/partner/providers/5b1c2d3e-0000-4000-8000-000000000150/rating-statistics?include=OVERALL&include=SUBCATEGORIES&include=PRESET_OPTIONS&include=COMMENTS&commentsLimit=10`
-
-**Request (Kafka envelope, Ultimo)**
+**Request (Kafka envelope)**
 
 ```json
 {
@@ -52,7 +47,7 @@ Statistics are **on demand only**: no rating-change push and no real-time refres
 }
 ```
 
-### Response `200`
+### Response payload (`GET_RATING_STATISTICS_RESULT`, `status=OK`)
 | Field | Type | Notes |
 |---|---|---|
 | `providerId` | string | |
@@ -106,18 +101,18 @@ Statistics are **on demand only**: no rating-change push and no real-time refres
 
 ### Shard Routing & Redundancy (`BE-M07`, `CP-RATING-U02`, CP SRS §3)
 - **Targeted Sharding:** CP shards reviews by **`providerId`** (hash). A request for one provider touches exactly one shard; deleted reviews reside in a separate archive shard/table (`CP-RATING-S04`).
-- **Redundant Rating Service:** At Ultimo integration, CP runs a second instance of the CP modular monolith (same single deployable, all modules); both instances' rating consumers join group `cp-rating-service` on `rs.rating-stats.request.v1`, so requests continue to be served if one instance fails (`common/04-kafka.md` §5). There is no separate rating microservice.
+- **Redundant Rating Service:** CP runs a second instance of the CP modular monolith (same single deployable, all modules); both instances' rating consumers join group `cp-rating-service` on `rs.rating-stats.request.v1`, so requests continue to be served if one instance fails (`common/04-kafka.md` §5). There is no separate rating microservice.
 
-### Errors
-- `404 RESOURCE_NOT_FOUND` is **not** used for providers with no reviews (`200` with `totalReviews: 0`).
-- `400 VALIDATION_ERROR`: invalid `include` enum or `commentsLimit` outside `1–50`.
-- `503 SERVICE_UNAVAILABLE`: target review shard unavailable → PP resends (`04-kafka.md` §4), then shows its cached value marked stale if it still holds one, otherwise "Rating temporarily unavailable" (D-11).
-- `401 PARTNER_UNAUTHENTICATED` / `403 PARTNER_FORBIDDEN` / `429 RATE_LIMITED`: standard partner errors, see `common/01-conventions.md` (read limit: 120 requests per 60 s).
+### Errors (`status=ERROR`, `httpStatus` in brackets)
+- `RESOURCE_NOT_FOUND` is **not** used for providers with no reviews (`status=OK` with `totalReviews: 0`).
+- `VALIDATION_ERROR` (400): invalid `include` enum or `commentsLimit` outside `1–50`.
+- `SERVICE_UNAVAILABLE` (503): target review shard unavailable → PP resends (`04-kafka.md` §4), then shows its cached value marked stale if it still holds one, otherwise "Rating temporarily unavailable" (D-11).
 
 ```json
 {
   "error": {
     "code": "SERVICE_UNAVAILABLE",
+    "httpStatus": 503,
     "message": "Rating statistics shard is temporarily unavailable.",
     "requestId": "0c4a7d22-0000-4000-8000-00000000c001",
     "timestamp": "2026-12-01T04:00:05Z"
