@@ -144,7 +144,7 @@ Naming: `rs.<domain>.<channel>.v<major>`. Each request topic is paired with a re
 A responder must reply within its caller's per-attempt timeout, so it cannot spend the full budget above on a request of its own:
 
 - **Membership checks inside a quote or booking.** While serving `CREATE_QUOTE` or `CREATE_BOOKING` (10 s per attempt), PP sends `GET_MEMBERSHIP` with at most 2 attempts of 3 s and a 0.5 s backoff (`deadline` = send time + 7 s). If membership is still unverified, PP replies `MEMBERSHIP_VERIFICATION_UNAVAILABLE` (`httpStatus` 503) and CP resends with the same `idempotencyKey`.
-- **Ratings inside search.** While serving `SEARCH_PROVIDERS`, `GET_BRANCH`, `LIST_ROOMS` or `GET_ROOM` (3 s per attempt), PP never waits for `GET_RATING_STATISTICS`. It uses its cached statistics (D-11). On a cache miss it omits `ratingSummary`, returns empty `latestComments`, and refreshes the cache in the background.
+- **Ratings inside search.** While serving `SEARCH_PROVIDERS`, `GET_BRANCH`, `LIST_ROOMS` or `GET_ROOM` (3 s per attempt), PP never waits for `GET_RATING_STATISTICS`. Search replies contain no ratings; only `sort=RATING_DESC` uses PP's cached statistics (D-11). On a cache miss PP sorts that provider after rated ones and refreshes the cache in the background.
 
 **When to resend**
 

@@ -837,11 +837,6 @@ components:
               lowestPricePerNight:
                 amountMinor: 2500
                 currency: USD
-              ratingSummary:
-                overallAverage: 4.8
-                totalReviews: 41
-                source: CP
-                asOf: '2026-11-20T10:40:00Z'
               matchedFields:
               - category
               - roomType
@@ -897,21 +892,11 @@ components:
               lowestPricePerNight:
                 amountMinor: 2500
                 currency: USD
-              ratingSummary:
-                overallAverage: 4.8
-                totalReviews: 41
-                source: CP
-                asOf: '2026-11-20T10:40:00Z'
             description: Family-run homestay on the Thu Bon river, 5 minutes' walk to the Ancient Town.
             imageUrls:
             - https://cdn.roomscanner.local/branches/250/1.webp
             checkInTime: '14:00'
             checkOutTime: '12:00'
-            latestComments:
-            - reviewId: a1b2c3d4-0000-4000-8000-000000000601
-              overallScore: 5
-              text: Lovely hosts and a great breakfast.
-              createdAt: '2026-10-02T08:00:00Z'
       - name: listRoomsResult
         payload:
           messageId: 6b0e2a71-0000-4000-8000-00000000b104
@@ -1015,11 +1000,6 @@ components:
               lowestPricePerNight:
                 amountMinor: 2500
                 currency: USD
-              ratingSummary:
-                overallAverage: 4.8
-                totalReviews: 41
-                source: CP
-                asOf: '2026-11-20T10:40:00Z'
       - name: cityOutsideSubregion
         payload:
           messageId: 6b0e2a71-0000-4000-8000-00000000b110
@@ -4250,7 +4230,8 @@ components:
       - RELEVANCE
       - RATING_DESC
       - PRICE_ASC
-      description: Sort order for provider search.
+      description: Sort order for provider search. RATING_DESC uses PP's cached CP statistics (Decision D-11); the ratings
+        themselves are not returned to CP.
     MatchMode:
       type: string
       enum:
@@ -4302,32 +4283,6 @@ components:
       - city
       - country
       - timeZone
-    RatingSummary:
-      type: object
-      description: Rating summary sourced from CP statistics and cached by PP (Decision D-11).
-      properties:
-        overallAverage:
-          type: number
-          description: Mean Overall score, 1.0-5.0, one decimal. Omitted when totalReviews is 0.
-          minimum: 1
-          maximum: 5
-        totalReviews:
-          type: integer
-          minimum: 0
-        source:
-          type: string
-          enum:
-          - CP
-          description: Always CP. PP never computes ratings (PP-RATING-S01).
-        asOf:
-          type: string
-          description: Timestamp of the CP statistics this value came from
-          format: date-time
-          pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$
-      required:
-      - totalReviews
-      - source
-      - asOf
     ProviderSearchResult:
       type: object
       description: One branch (property at one address) of a provider. The unit of a search result (Decision D-04).
@@ -4370,11 +4325,6 @@ components:
           minimum: 0
         lowestPricePerNight:
           $ref: '#/components/schemas/Money'
-        ratingSummary:
-          allOf:
-          - $ref: '#/components/schemas/RatingSummary'
-          description: Omitted when CP is unavailable and no cached statistics exist. Absence means unavailable, not zero
-            reviews.
         matchedFields:
           type: array
           items:
@@ -5268,19 +5218,12 @@ components:
           type: string
           description: Local time, HH:mm
           pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
-        latestComments:
-          type: array
-          items:
-            $ref: '#/components/schemas/Comment'
-          description: Up to 3 recent comments from CP; empty if none or CP unavailable
-          maxItems: 3
       required:
       - branch
       - description
       - imageUrls
       - checkInTime
       - checkOutTime
-      - latestComments
     RoomListResponse:
       type: object
       properties:

@@ -115,7 +115,7 @@ S["DiscountType"] = enum(["PERCENTAGE", "FIXED_PER_NIGHT"], "PERCENTAGE: value i
 S["StarGroup"] = enum(["ONE_TO_TWO", "THREE", "FOUR_TO_FIVE"], "Star group that a preset feedback option belongs to (CP-RATING-M02).")
 S["RatingSubcategory"] = enum(["SERVICE", "FRIENDLINESS", "ROOM"], "Rating subcategory (CP-RATING-M01).")
 S["StatisticsScope"] = enum(["OVERALL", "SUBCATEGORIES", "PRESET_OPTIONS", "COMMENTS"], "Part of the rating statistics requested.")
-S["SearchSort"] = enum(["RELEVANCE", "RATING_DESC", "PRICE_ASC"], "Sort order for provider search.")
+S["SearchSort"] = enum(["RELEVANCE", "RATING_DESC", "PRICE_ASC"], "Sort order for provider search. RATING_DESC uses PP's cached CP statistics (Decision D-11); the ratings themselves are not returned to CP.")
 S["MatchMode"] = enum(["ANY", "ALL"], "ANY = OR semantics (default, PP-SEARCH-M01). ALL = strict AND matching.")
 
 S["Money"] = obj({
@@ -132,13 +132,6 @@ S["Location"] = obj({
     "longitude": num(minimum=-180, maximum=180),
 }, ["addressLine", "city", "country", "timeZone"], "Branch location.")
 
-S["RatingSummary"] = obj({
-    "overallAverage": num("Mean Overall score, 1.0-5.0, one decimal. Omitted when totalReviews is 0.", minimum=1, maximum=5),
-    "totalReviews": i(minimum=0),
-    "source": enum(["CP"], "Always CP. PP never computes ratings (PP-RATING-S01)."),
-    "asOf": dt("Timestamp of the CP statistics this value came from"),
-}, ["totalReviews", "source", "asOf"], "Rating summary sourced from CP statistics and cached by PP (Decision D-11).")
-
 S["ProviderSearchResult"] = obj({
     "providerId": uuid(),
     "providerName": s("Company name of the accommodation provider"),
@@ -151,7 +144,6 @@ S["ProviderSearchResult"] = obj({
     "amenities": arr(ref("Amenity"), "Union of amenities across active rooms"),
     "availableRoomCount": i("Sum of available quantity for the requested dates", minimum=0),
     "lowestPricePerNight": ref("Money"),
-    "ratingSummary": described(ref("RatingSummary"), "Omitted when CP is unavailable and no cached statistics exist. Absence means unavailable, not zero reviews."),
     "matchedFields": arr(s(), "Medium FTS only: fields that matched"),
     "relevanceScore": num("Medium FTS only: rank between 0 and 1", minimum=0, maximum=1),
 }, ["providerId", "providerName", "branchId", "branchName", "category", "logoUrl", "location", "roomTypesOffered",
@@ -388,8 +380,7 @@ S["BranchDetails"] = obj({
     "description": s(maxLength=2000),
     "imageUrls": arr(s(format="uri")),
     "checkInTime": TIME_HHMM, "checkOutTime": TIME_HHMM,
-    "latestComments": arr(ref("Comment"), "Up to 3 recent comments from CP; empty if none or CP unavailable", maxItems=3),
-}, ["branch", "description", "imageUrls", "checkInTime", "checkOutTime", "latestComments"])
+}, ["branch", "description", "imageUrls", "checkInTime", "checkOutTime"])
 
 S["RoomListResponse"] = obj({"items": arr(ref("RoomSummary")), "pageInfo": ref("PageInfo")}, ["items", "pageInfo"])
 S["BookingListResponse"] = obj({"items": arr(ref("BookingSummary")), "pageInfo": ref("PageInfo")}, ["items", "pageInfo"])
@@ -645,13 +636,12 @@ IDS = dict(
     trace="7ace0000-0000-4000-8000-000000000001",
 )
 LOC = {"addressLine": "21 Nguyen Phuc Chu", "city": "Hoi An", "country": "VN", "timeZone": "Asia/Ho_Chi_Minh"}
-RATING = {"overallAverage": 4.8, "totalReviews": 41, "source": "CP", "asOf": "2026-11-20T10:40:00Z"}
 BRANCH = {
     "providerId": IDS["provider"], "providerName": "Thu Bon Family Stays", "branchId": IDS["branch"],
     "branchName": "Riverside Homestay Hoi An", "category": "HOMESTAY",
     "logoUrl": "https://cdn.roomscanner.local/logos/thubon_256.webp", "location": LOC,
     "roomTypesOffered": ["SINGLE_TWIN_BED", "DOUBLE_BED"], "amenities": ["FREE_WIFI", "KITCHEN", "WASHING_MACHINE"],
-    "availableRoomCount": 4, "lowestPricePerNight": money(2500), "ratingSummary": RATING,
+    "availableRoomCount": 4, "lowestPricePerNight": money(2500),
 }
 ROOM = {
     "roomId": IDS["room"], "branchId": IDS["branch"], "name": "Garden Single Room", "roomType": "SINGLE_TWIN_BED",
@@ -751,8 +741,7 @@ SEARCH_RESP = {"items": [dict(BRANCH, matchedFields=["category", "roomType", "am
                "appliedFilters": {"city": "Hoi An", "q": "Single Bed Free WiFi Homestay", "matchMode": "ANY",
                                   "recognised": {"category": ["HOMESTAY"], "roomType": ["SINGLE_TWIN_BED"], "amenities": ["FREE_WIFI"]}}}
 BRANCH_DETAILS = {"branch": BRANCH, "description": "Family-run homestay on the Thu Bon river, 5 minutes' walk to the Ancient Town.",
-                  "imageUrls": ["https://cdn.roomscanner.local/branches/250/1.webp"], "checkInTime": "14:00", "checkOutTime": "12:00",
-                  "latestComments": [{"reviewId": IDS["review"], "overallScore": 5, "text": "Lovely hosts and a great breakfast.", "createdAt": "2026-10-02T08:00:00Z"}]}
+                  "imageUrls": ["https://cdn.roomscanner.local/branches/250/1.webp"], "checkInTime": "14:00", "checkOutTime": "12:00"}
 
 
 def collect_refs(node, out):

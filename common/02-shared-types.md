@@ -133,16 +133,10 @@ Every operation references these types. Field types use JSON Schema names (`stri
 | timeZone | string | yes | IANA name, e.g. `Asia/Ho_Chi_Minh` |
 | latitude / longitude | number | no | |
 
-### RatingSummary (sourced from CP, cached by PP; PP never computes it)
-| Field | Type | Required | Notes |
-|---|---|---|---|
-| overallAverage | number | no | 1.0-5.0, one decimal. Omitted when `totalReviews = 0`. |
-| totalReviews | integer | yes | |
-| source | string | yes | Always `"CP"` |
-| asOf | string | yes | Timestamp of the CP statistics the value came from |
-
 ### ProviderSearchResult
 The unit of a search result is a **branch** (one property at one address) of a provider, because one provider can operate branches in several cities (Decision D-04).
+
+It carries no rating or comments: CP owns them and joins them from its own `RatingModule` by `providerId` (lecturer clarification of PP-SEARCH-S02, 30 Nov 2026).
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
@@ -157,7 +151,6 @@ The unit of a search result is a **branch** (one property at one address) of a p
 | amenities | Amenity[] | yes | Union of the amenities across active rooms |
 | availableRoomCount | integer | yes | Sum of available quantity for the requested dates (0 if none) |
 | lowestPricePerNight | Money | yes | Lowest base price across matching rooms |
-| ratingSummary | RatingSummary | no | Omitted when CP is unavailable and no cached statistics exist; never substitute zero reviews. |
 | matchedFields | string[] | no | Medium FTS: which fields matched, e.g. `["providerName","category"]` |
 | relevanceScore | number | no | Medium FTS rank, 0-1 |
 

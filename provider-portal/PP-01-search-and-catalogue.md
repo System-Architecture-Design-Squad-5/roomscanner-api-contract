@@ -17,7 +17,8 @@ PP performs **authoritative** retrieval. CP only renders the results. All four o
 
 - CP offers a city selector for `VN` and `SG` and supplies a default city on the homepage, for example Ho Chi Minh City. PP-OP-01 requires a city and rejects cities outside the squad's region.
 - When the customer's JWE indicates active Premium, CP's `SearchModule` sends `membershipTier=PREMIUM` on PP-OP-03 and PP-OP-04. The returned `premiumPricePerNight` is for display; [the quote](PP-02-pricing-and-discounts.md) determines the amount CP charges.
-- PP-OP-02 returns up to three `latestComments`. For the full review page (`GET /api/v1/customer/providers/{providerId}/reviews`), CP's `SearchModule` passes `branch.providerId` to `RatingModule` in-process via `IRatingExternalService` (`ProviderPublicReviewsDto`).
+- **Ratings and comments are not in these replies** (lecturer clarification of PP-SEARCH-S02, 30 Nov 2026): CP owns them. CP's `SearchModule` adds them to each result in-process from `RatingModule` via `IRatingExternalService`, keyed by `providerId` (summaries for result lists, `ProviderPublicReviewsDto` for the review page `GET /api/v1/customer/providers/{providerId}/reviews`).
+- PP's own frontend (provider room search, receptionist dashboard) does show ratings and comments. PP gets them from CP with CP-OP-01; that view is PP-internal and not part of this contract.
 
 ---
 
@@ -75,8 +76,7 @@ Request payload: `{ "city": "Ho Chi Minh City", "q": "he", "roomType": ["SINGLE_
       "roomTypesOffered": ["SINGLE_TWIN_BED", "DOUBLE_BED"],
       "amenities": ["FREE_WIFI", "PRIVATE_BATHROOM", "AIR_CONDITIONING", "DISABLED_FACILITIES"],
       "availableRoomCount": 14,
-      "lowestPricePerNight": { "amountMinor": 12000, "currency": "USD" },
-      "ratingSummary": { "overallAverage": 4.6, "totalReviews": 128, "source": "CP", "asOf": "2026-11-20T10:50:00Z" }
+      "lowestPricePerNight": { "amountMinor": 12000, "currency": "USD" }
     },
     {
       "providerId": "5b1c2d3e-0000-4000-8000-000000000102",
@@ -89,8 +89,7 @@ Request payload: `{ "city": "Ho Chi Minh City", "q": "he", "roomType": ["SINGLE_
       "roomTypesOffered": ["SINGLE_TWIN_BED"],
       "amenities": ["FREE_WIFI", "AIR_CONDITIONING"],
       "availableRoomCount": 3,
-      "lowestPricePerNight": { "amountMinor": 4500, "currency": "USD" },
-      "ratingSummary": { "totalReviews": 0, "source": "CP", "asOf": "2026-11-20T10:50:00Z" }
+      "lowestPricePerNight": { "amountMinor": 4500, "currency": "USD" }
     }
   ],
   "pageInfo": { "limit": 10, "hasMore": false },
@@ -117,7 +116,6 @@ Request payload: `{ "city": "Hoi An", "q": "Single Bed Free WiFi Homestay", "lim
       "amenities": ["FREE_WIFI", "KITCHEN", "WASHING_MACHINE"],
       "availableRoomCount": 4,
       "lowestPricePerNight": { "amountMinor": 2500, "currency": "USD" },
-      "ratingSummary": { "overallAverage": 4.8, "totalReviews": 41, "source": "CP", "asOf": "2026-11-20T10:40:00Z" },
       "matchedFields": ["category", "roomType", "amenities"],
       "relevanceScore": 0.97
     },
@@ -133,7 +131,6 @@ Request payload: `{ "city": "Hoi An", "q": "Single Bed Free WiFi Homestay", "lim
       "amenities": ["FREE_WIFI", "AIR_CONDITIONING"],
       "availableRoomCount": 9,
       "lowestPricePerNight": { "amountMinor": 3800, "currency": "USD" },
-      "ratingSummary": { "overallAverage": 4.2, "totalReviews": 77, "source": "CP", "asOf": "2026-11-20T10:40:00Z" },
       "matchedFields": ["roomType", "amenities"],
       "relevanceScore": 0.64
     }
@@ -201,7 +198,6 @@ The reply uses `type=SEARCH_PROVIDERS_RESULT` and the [standard Kafka envelope](
         "amenities": ["FREE_WIFI", "KITCHEN", "WASHING_MACHINE"],
         "availableRoomCount": 4,
         "lowestPricePerNight": { "amountMinor": 2500, "currency": "USD" },
-        "ratingSummary": { "overallAverage": 4.8, "totalReviews": 41, "source": "CP", "asOf": "2026-12-01T02:50:00Z" },
         "matchedFields": ["category", "roomType", "amenities"],
         "relevanceScore": 0.97
       }
@@ -240,7 +236,7 @@ The reply uses `type=SEARCH_PROVIDERS_RESULT` and the [standard Kafka envelope](
 ### Shard routing (PP-SEARCH-U01)
 - Room/branch data is sharded by **`country`** (shard key), since the squad serves two countries, `shard_vn`, `shard_sg`. A city→country lookup is cached in Redis (`geo:city:{normalisedCity}` → `country`).
 - A request is routed to **one** shard: the one for `country`, or for the country resolved from `city`. PP never broadcasts to unrelated shards.
-- `ratingSummary` is never gathered from other shards: it comes from CP rating statistics cached in Redis (D-11, PP-SEARCH-U01).
+- `sort=RATING_DESC` orders results by CP rating statistics cached in Redis (D-11). Ratings are never gathered from other shards (PP-SEARCH-U01).
 
 ### Errors (`status=ERROR`)
 
@@ -274,7 +270,7 @@ PP caches the first result page per normalised query in Redis (`search:{hash(que
 
 ## PP-OP-02 GetBranchDetails
 
-Public profile of one branch, with its rating summary and latest comments (PP-SEARCH-S02 "rating, comments"). Comments are sourced from CP-OP-01.
+Public profile of one branch: description, photos and check-in/out times (PP-SEARCH-S02). Ratings and comments come from CP's own `RatingModule`, not from this reply.
 
 | Binding | Value |
 |---|---|
@@ -300,7 +296,6 @@ Kafka messages use the same envelope as PP-OP-01 (`common/04-kafka.md`), with a 
 | description | string | ≤ 2,000 characters |
 | imageUrls | string[] | Branch photos |
 | checkInTime / checkOutTime | string | `HH:mm` |
-| latestComments | object[] | ≤ 3 items `{ reviewId, overallScore, text, createdAt }` from CP. Empty if none, or if CP is unavailable. |
 
 ```json
 {
@@ -315,16 +310,12 @@ Kafka messages use the same envelope as PP-OP-01 (`common/04-kafka.md`), with a 
     "roomTypesOffered": ["SINGLE_TWIN_BED", "DOUBLE_BED"],
     "amenities": ["FREE_WIFI", "KITCHEN", "WASHING_MACHINE"],
     "availableRoomCount": 4,
-    "lowestPricePerNight": { "amountMinor": 2500, "currency": "USD" },
-    "ratingSummary": { "overallAverage": 4.8, "totalReviews": 41, "source": "CP", "asOf": "2026-11-20T10:40:00Z" }
+    "lowestPricePerNight": { "amountMinor": 2500, "currency": "USD" }
   },
   "description": "Family-run homestay on the Thu Bon river, 5 minutes' walk to the Ancient Town.",
   "imageUrls": ["https://cdn.roomscanner.local/branches/250/1.webp", "https://cdn.roomscanner.local/branches/250/2.webp"],
   "checkInTime": "14:00",
-  "checkOutTime": "12:00",
-  "latestComments": [
-    { "reviewId": "a1b2c3d4-0000-4000-8000-000000000601", "overallScore": 5, "text": "Lovely hosts and a great breakfast.", "createdAt": "2026-10-02T08:00:00Z" }
-  ]
+  "checkOutTime": "12:00"
 }
 ```
 ### Errors (`status=ERROR`)
@@ -349,7 +340,6 @@ Kafka messages use the same envelope as PP-OP-01 (`common/04-kafka.md`), with a 
 }
 ```
 
-If CP-OP-01 is unavailable, PP still answers `status=OK`: `latestComments` is empty and `ratingSummary` carries the last cached value (D-11). If no cached statistics exist, omit `ratingSummary` and display "Rating temporarily unavailable". A missing summary must not be interpreted as zero reviews.
 
 ---
 
@@ -491,8 +481,7 @@ Fields and types: `RoomDetail` in `common/02-shared-types.md`.
     "roomTypesOffered": ["SINGLE_TWIN_BED", "DOUBLE_BED"],
     "amenities": ["FREE_WIFI", "KITCHEN", "WASHING_MACHINE"],
     "availableRoomCount": 4,
-    "lowestPricePerNight": { "amountMinor": 2500, "currency": "USD" },
-    "ratingSummary": { "overallAverage": 4.8, "totalReviews": 41, "source": "CP", "asOf": "2026-11-20T10:40:00Z" }
+    "lowestPricePerNight": { "amountMinor": 2500, "currency": "USD" }
   }
 }
 ```

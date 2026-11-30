@@ -345,12 +345,12 @@ class ContractValidation(unittest.TestCase):
         del data["payload"]["providerId"]
         self.assert_invalid("BookingResponse", data)
 
-    def test_unavailable_rating_is_distinct_from_zero_reviews(self):
-        data = example("SearchResponse")
-        del data["payload"]["items"][0]["ratingSummary"]
-        self.assert_valid("SearchResponse", data)
-        data["payload"]["items"][0]["ratingSummary"] = {"overallAverage": 0}
-        self.assert_invalid("SearchResponse", data)
+    def test_search_replies_do_not_return_cp_owned_ratings(self):
+        # Lecturer clarification of PP-SEARCH-S02: CP owns ratings and comments, so PP does not return them to CP.
+        schemas = ASYNC["components"]["schemas"]
+        self.assertNotIn("ratingSummary", schemas["ProviderSearchResult"]["properties"])
+        self.assertNotIn("latestComments", schemas["BranchDetails"]["properties"])
+        self.assertNotIn("RatingSummary", schemas)
 
     def test_markdown_json_and_complete_kafka_examples(self):
         count = 0
