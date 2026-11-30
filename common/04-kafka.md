@@ -1,6 +1,6 @@
 # 04: Kafka Integration
 
-Kafka is the **only** transport between CP and PP. These are its rules: paired topics, correlation and retries (`INT-U01` to `INT-U03`). The [PMS draft](../pms/PMS-cross-ecosystem-draft.md) proposes separate cross-squad rules pending partner agreement. Inside PP, `BE-U02` applies to microservice messaging. CP modules call each other in-process through external interfaces and DTOs (`BE-M03` to `BE-M06`).
+Kafka is the **only** transport between CP and PP. These are its rules: paired topics, correlation and retries (`INT-U01` to `INT-U03`). The [PMS contract](../pms/PMS-cross-ecosystem.md) defines the separate cross-squad rules. Inside PP, `BE-U02` applies to microservice messaging. CP modules call each other in-process through external interfaces and DTOs (`BE-M03` to `BE-M06`).
 
 ## 1. Message envelope
 
@@ -68,7 +68,7 @@ A response copies `correlationId`, sets `causationId` to the request's `messageI
 }
 ```
 
-The `payload` above is abridged; a real `CREATE_BOOKING_RESULT` payload is the full PP-OP-06 `201` body.
+The `payload` above is abridged; a real `CREATE_BOOKING_RESULT` payload is the full PP-OP-06 response payload (`Booking`).
 
 ### 1.2 Response envelope (business error)
 
@@ -138,6 +138,13 @@ Naming: `rs.<domain>.<channel>.v<major>`. Each request topic is paired with a re
 | `GET_BOOKING`, `LIST_BOOKINGS`, `GET_ELIGIBILITY` | 3 s | 3 | 0.5 s, 1 s | 12 s |
 | `GET_RATING_STATISTICS` (PP-RATING-U02) | 5 s | 3 | 1 s, 2 s | 20 s |
 | `GET_MEMBERSHIP` | 3 s | 3 | 0.5 s, 1 s | 12 s |
+
+**Requests made while serving another request**
+
+A responder must reply within its caller's per-attempt timeout, so it cannot spend the full budget above on a request of its own:
+
+- **Membership checks inside a quote or booking.** While serving `CREATE_QUOTE` or `CREATE_BOOKING` (10 s per attempt), PP sends `GET_MEMBERSHIP` with at most 2 attempts of 3 s and a 0.5 s backoff (`deadline` = send time + 7 s). If membership is still unverified, PP replies `MEMBERSHIP_VERIFICATION_UNAVAILABLE` (`httpStatus` 503) and CP resends with the same `idempotencyKey`.
+- **Ratings inside search.** While serving `SEARCH_PROVIDERS`, `GET_BRANCH`, `LIST_ROOMS` or `GET_ROOM` (3 s per attempt), PP never waits for `GET_RATING_STATISTICS`. It uses its cached statistics (D-11). On a cache miss it omits `ratingSummary`, returns empty `latestComments`, and refreshes the cache in the background.
 
 **When to resend**
 

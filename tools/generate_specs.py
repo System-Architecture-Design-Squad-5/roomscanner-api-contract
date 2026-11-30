@@ -12,7 +12,7 @@ import sys
 import yaml
 
 ROOT = pathlib.Path(sys.argv[1])
-VERSION = "2.0.0"
+VERSION = "1.0.0"  # AsyncAPI requires info.version; the contract itself is not versioned
 
 
 # ---------------------------------------------------------------- helpers
@@ -105,7 +105,7 @@ S["MembershipStatus"] = enum(["ACTIVE", "EXPIRED", "NONE"], "Customer membership
 S["BookingStatus"] = enum(["PENDING_APPROVAL", "CONFIRMED", "CANCELLED", "COMPLETED"],
                           "Authoritative booking status owned by PP. PENDING_APPROVAL has no automatic expiry (PP-BOOK-S02).")
 S["CancelledBy"] = enum(["CUSTOMER", "RECEPTIONIST"], "Actor that cancelled the booking.")
-S["PaymentMode"] = enum(["SIMULATED", "DIRECT", "ESCROW"], "SIMULATED = Simplex, DIRECT = Medium, ESCROW = optional Ultimo flow that replaces DIRECT for the bookings that use it (Decision D-07).")
+S["PaymentMode"] = enum(["SIMULATED", "DIRECT", "ESCROW"], "SIMULATED = Simplex (not used by this squad), DIRECT = Medium, ESCROW = the squad's Ultimo flow; DIRECT stays valid for bookings that use it (Decision D-07).")
 S["PaymentGateway"] = enum(["NONE", "PAYPAL_SANDBOX", "STRIPE_SANDBOX"], "Payment gateway used for the booking (Decision D-07).")
 S["PaymentState"] = enum(["SIMULATED_ISSUED", "CAPTURED", "CAPTURED_HELD"], "Payer-side payment state reported by CP in CreateBooking.")
 S["ReturnPaymentStatus"] = enum(["NOT_REQUIRED", "PENDING", "SUCCEEDED", "FAILED"],

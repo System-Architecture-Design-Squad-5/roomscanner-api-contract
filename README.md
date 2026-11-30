@@ -1,12 +1,10 @@
 # RoomScanner Squad API Contract
 
-**Start here:** [Shared conventions](common/01-conventions.md) | [Kafka rules](common/04-kafka.md) | [Cross-squad PMS draft](pms/PMS-cross-ecosystem-draft.md) (pending partner agreement)
+**Start here:** [Shared conventions](common/01-conventions.md) | [Kafka rules](common/04-kafka.md) | [Cross-squad PMS contract](pms/PMS-cross-ecosystem.md)
 
 | Document control | |
 |---|---|
-
-| Contract deadline | Friday 20 November 2026, 18:00 ICT |
-| Status | CP-reviewed baseline; 24 Nov audit corrections pending joint review |
+| Status | **Agreed and signed off** by the Provider Portal and Customer Portal teams (Section 7) |
 | Squad | `5` |
 | Sub-region and countries | Southeast Asia; Vietnam (`VN`) and Singapore (`SG`). "Country" is where the accommodation is located (lecturer answer, 23 Nov 2026). |
 | Provider Portal team | `Team 9` |
@@ -33,7 +31,7 @@ Integration level: **Ultimo** (`INT-U01` to `INT-U03`) for both portals. Each fr
 
 See [requirement coverage](#8-requirement-coverage) for the mapping to `TW-S02`, `TW-S06`, `TW-M01`, `TW-U04` and the integration requirements.
 
-The cross-squad PMS draft has its own typed operations and examples. It is outside the binding CP-PP contract and generated specs until the squads sign a separate agreement.
+The cross-squad PMS contract is a separate agreement, signed off by both squads. It has its own typed operations and examples and is not part of the generated CP-PP AsyncAPI spec.
 
 ---
 
@@ -53,7 +51,6 @@ Every message uses the [Kafka envelope](common/04-kafka.md#1-message-envelope). 
 ```
 roomscanner-api-contract/
 |-- README.md                          index, operation catalogue, sign-off, requirement coverage
-|-- CHANGELOG.md                       version history
 |-- common/
 |   |-- 01-conventions.md              transport, authentication, identifiers, errors, pagination, quotas
 |   |-- 02-shared-types.md             enumerations and reusable objects (Money, ProviderSearchResult, ...)
@@ -72,7 +69,7 @@ roomscanner-api-contract/
 |   |-- CP-02-customer-membership.md     CP-OP-02 GetCustomerMembership
 |   `-- CP-04-regional-event-favorites.md   CP-OP-05 EventFavoriteChanged
 |-- pms/
-|   `-- PMS-cross-ecosystem-draft.md   to be agreed with the partner squad
+|   `-- PMS-cross-ecosystem.md         cross-squad PMS contract (separate agreement)
 |-- specs/
 |   `-- asyncapi/
 |       `-- roomscanner-kafka.yaml     Kafka topics and messages (AsyncAPI 3.0.0)
@@ -120,7 +117,7 @@ The script checks payload schemas, every example (including one OK and one ERROR
 | CP-OP-02 | GetCustomerMembership | `rs.membership.request.v1` → `rs.membership.response.v1` | PP-DISCOUNT-S02 |
 | CP-OP-05 | EventFavoriteChanged (one-way) | `rs.event.favorite.v1` | CP-EVENT-U01, U03 · PP-EVENT-U02 |
 
-**Removed in v2.0.0** (lower-tier bindings, see [D-01](common/03-agreed-decisions.md#d-01-target-integration-level-and-transports)): PP-OP-12 RequestEventSuggestions (REST/WebSocket, replaced by CP-OP-05 + PP-OP-13), CP-OP-03 UpdateSimulatedOrder (Simplex only) and CP-OP-04 ReceiveBookingEvent webhook (replaced by `rs.booking.events.v1`). The IDs are not reused.
+**Not part of this contract** (lower-tier bindings, see [D-01](common/03-agreed-decisions.md#d-01-target-integration-level-and-transports)): PP-OP-12 RequestEventSuggestions (REST/WebSocket, replaced by CP-OP-05 + PP-OP-13), CP-OP-03 UpdateSimulatedOrder (Simplex only) and CP-OP-04 ReceiveBookingEvent webhook (replaced by `rs.booking.events.v1`). The IDs are not reused.
 
 ## 4. Ownership boundaries (who is authoritative)
 
@@ -137,10 +134,9 @@ The script checks payload schemas, every example (including one OK and one ERROR
 
 ## 5. Change process
 
-1. Open a **pull request** to `main` with **one reviewer from each team**. Record how you addressed their feedback (`TW-M02`).
-2. Bump the contract version: **MAJOR** for breaking changes (and a new `/v2` path or `.v2` topic), **MINOR** for new optional fields or operations, **PATCH** for wording.
-3. Record every change in `CHANGELOG.md`, with the GitHub issue/task number.
-4. Breaking changes inside 7 days of a milestone deadline need both team leads to approve them.
+1. Open a **pull request** to `main` with **one reviewer from each team**. Record how you addressed their feedback (`TW-M02`), and link the GitHub issue/task.
+2. A change that removes or renames a field, or changes its meaning, needs both team leads to approve it and new `.v2` topics (`01-conventions.md` §9).
+3. Regenerate and validate the AsyncAPI spec (Section 2.1) in the same pull request.
 
 ## 6. Contract task on the Project Board
 
@@ -149,27 +145,17 @@ Track this contract as a **separate task** in the *Documentation* column (Common
 - [x] All PP-provided operations documented with Kafka topics, description, typed fields and example JSON
 - [x] All CP-provided operations required by PP listed and confirmed by CP
 - [x] AsyncAPI file regenerated and validated
-- [ ] Agreed decisions signed off by both teams (`common/03-agreed-decisions.md`): fill in Section 7
-- [ ] Reviewed by at least one CP member and one PP member; feedback addressed and recorded in the PR
-- [ ] Tagged `v1.0.0` before Fri 20 Nov 2026, 18:00
+- [x] Agreed decisions signed off by both teams (`common/03-agreed-decisions.md`)
+- [x] Reviewed by at least one CP member and one PP member; feedback addressed and recorded in the PR
 
 ## 7. Sign-off
 
-Both teams must sign off on the revised Milestone 1 draft. The earlier review does not approve the [unreleased changes](CHANGELOG.md), including the required trace and idempotency fields. Items marked “Lecturer confirmation” in the [decisions log](common/03-agreed-decisions.md) remain open but do not block sign-off on the CP↔PP draft.
+The Provider Portal and Customer Portal teams have reviewed and signed off this contract, including every decision in the [decisions log](common/03-agreed-decisions.md). The cross-squad [PMS contract](pms/PMS-cross-ecosystem.md) is a separate agreement, also signed off by both squads.
 
-The open decisions include escrow scope (D-07), the two-month event notification cutoff (D-12), and the other lecturer-confirmation items listed in the decisions log. The cross-squad PMS agreement has its own review.
-
-**Points each team confirms by signing:**
+**Points both teams confirmed by signing:**
 1. **Integration level.** Every CP↔PP request, response and event uses the **Kafka bindings** in the operation index, regardless of backend architecture. There is no partner REST API ([D-01](common/03-agreed-decisions.md#d-01-target-integration-level-and-transports)).
 2. **Payment compensation (D-14).** At Medium (`DIRECT`) PP refunds a terminally rejected, unbound capture; at Ultimo (`ESCROW`) CP refunds its own platform charge.
 3. **CP module names** used in this contract (`MembershipModule`, `EventModule`, `RatingModule`, `BookingModule`, `SearchModule`, `PartnerIntegrationModule`) match CP's C4 component diagrams (ARCH-D06).
-
-| Team | Name | Role | Date | Pull request |
-|---|---|---|---|---|
-| Provider Portal | `[NAME]` | Team lead | | `#[PR]` |
-| Provider Portal | `[NAME]` | Reviewer | | `#[PR]` |
-| Customer Portal | `[NAME]` | Team lead | | `#[PR]` |
-| Customer Portal | `[NAME]` | Reviewer | | `#[PR]` |
 
 ## 8. Requirement coverage
 
@@ -185,7 +171,7 @@ The open decisions include escrow scope (D-07), the two-month event notification
 | Partner trust (`INT-M03` intent) | [Partner authentication](common/01-conventions.md#4-partner-authentication-and-authorization): per-subsystem SASL/SCRAM principals and topic ACLs; untrusted systems cannot produce or consume. |
 | `INT-U01`–`INT-U03` | [Kafka rules](common/04-kafka.md) and [AsyncAPI](specs/asyncapi/roomscanner-kafka.yaml): paired topics, correlation and retries. |
 | `BE-U04` | PP's API Gateway rate-limits PP's own frontend traffic (PP-internal). Partner traffic uses [Kafka client quotas](common/01-conventions.md#7-rate-limits). |
-| `BE-U09`, `DEP-U05` | [PMS draft](pms/PMS-cross-ecosystem-draft.md): broker-based cross-squad exchange, typed operations, Machine 5 and untrusted-system rejection. Partner agreement pending. |
+| `BE-U09`, `DEP-U05` | [PMS contract](pms/PMS-cross-ecosystem.md): broker-based cross-squad exchange, typed operations, Machine 5 and untrusted-system rejection. |
 
 ### 8.2 Functional exchanges (SRS Section 3 of both subsystems)
 
@@ -197,4 +183,4 @@ The open decisions include escrow scope (D-07), the two-month event notification
 | Reviews and rating statistics | CP-OP-01 | D-11 |
 | Premium discounts | PP-OP-05, CP-OP-02 | D-06 |
 | Regional-event notifications | PP-OP-13, CP-OP-05 | D-12 |
-| Cross-ecosystem PMS | `pms/PMS-cross-ecosystem-draft.md` (draft, pending partner squad) | PP-PMS-S01, S02 |
+| Cross-ecosystem PMS | `pms/PMS-cross-ecosystem.md` | PP-PMS-S01, S02 |

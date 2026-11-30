@@ -9,7 +9,7 @@ These rules apply to **every** operation in this contract unless an operation sa
 | Component | Environment | Address |
 |---|---|---|
 | Kafka broker | Deployed (Machine 4, DEP-U04) | `kafka.<squad>.roomscanner.local:9093` (SASL_SSL) |
-| Kafka broker | Local development | `localhost:9092` (PLAINTEXT allowed only on a developer machine) |
+| Kafka broker | Local development | `localhost:9092` (PLAINTEXT on a developer machine only; the security rules in §4 and `04-kafka.md` §6 apply to the deployed broker) |
 
 **Subsystem architectures (Common Req. §5, chosen independently per team):**
 
@@ -170,4 +170,4 @@ A timeout is not a new write: keep the same `idempotencyKey` and reconcile the C
 
 - The major version is in the topic name (`.v1`); the payload version is the envelope's `schemaVersion` (`"1.0"`).
 - Additive changes (new optional fields) are non-breaking. Consumers **must ignore unknown fields**.
-- Removing or renaming fields, or changing their meaning, needs a new major version and new `.v2` topics (see README §5).
+- Removing or renaming fields, or changing their meaning, needs new `.v2` topics (see README §5).

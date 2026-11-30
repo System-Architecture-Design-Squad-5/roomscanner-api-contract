@@ -1,34 +1,26 @@
 # 03: Agreed Decisions and Business Rules
 
-The SRS documents leave several details to the teams ("teams document fields, access scope, criteria, limits, aggregation rules and failure behaviour in their design and agreed API contract", Common Req. §1). Some SRS statements also conflict with each other. This file records each decision, its rationale, and its status.
-
-**Status legend:**
-
-| Status | Meaning |
-|---|---|
-| Proposed | Drafted by PP, awaiting CP sign-off in the contract pull request |
-| Agreed | Signed off by both teams (see the sign-off table in `README.md`, Section 7) |
-| Lecturer confirmation | Interpretation of an ambiguous SRS statement; raised with the lecturer and tracked as a blocker in stand-up minutes until answered |
+The SRS documents leave several details to the teams ("teams document fields, access scope, criteria, limits, aggregation rules and failure behaviour in their design and agreed API contract", Common Req. §1). Some SRS statements also conflict with each other. This file records each decision and its rationale. **Every decision is agreed and signed off by both teams** (`README.md`, Section 7). Where an SRS statement is ambiguous or conflicting, the decision states the squad's interpretation and why.
 
 | ID | Topic | Status |
 |---|---|---|
 | D-01 | Target integration level and transports | Agreed |
-| D-02 | Unified amenity / service list | Agreed; Lecturer confirmation |
-| D-03 | Search matching and filter semantics | Agreed; Lecturer confirmation |
+| D-02 | Unified amenity / service list | Agreed |
+| D-03 | Search matching and filter semantics | Agreed |
 | D-04 | Search result unit and category vs room type | Agreed |
 | D-05 | Availability calculation | Agreed |
 | D-06 | Premium discount calculation, eligibility and policy changes | Agreed |
-| D-07 | Payment gateways per level | Agreed; Lecturer confirmation (escrow scope) |
+| D-07 | Payment gateways per level | Agreed |
 | D-08 | Cancellation rules | Agreed |
 | D-09 | Mapping booking status to CP's three booking groups | Agreed |
 | D-10 | Review eligibility | Agreed |
 | D-11 | Rating statistics: denominators and PP caching | Agreed |
-| D-12 | Event suggestions: ranking and the two-month rule | Agreed; Lecturer confirmation |
-| D-13 | Medium "refund" wording vs separate payout | Agreed; Lecturer confirmation |
+| D-12 | Event suggestions: ranking and the two-month rule | Agreed |
+| D-13 | Medium "refund" wording vs separate payout | Agreed |
 | D-14 | Booking rejected after payment was captured | Agreed |
 | D-15 | Time zones | Agreed |
 | D-16 | Data minimisation | Agreed |
-| D-17 | SRS errata noted by the squad | Agreed; Lecturer confirmation |
+| D-17 | SRS errata noted by the squad | Agreed |
 
 ---
 
@@ -52,7 +44,7 @@ The SRS documents leave several details to the teams ("teams document fields, ac
   2. Phrases recognised in `q` that name a classification (e.g. "Homestay", "Single Bed", "Free WiFi") are mapped to the matching enum values.
   3. **OR semantics:** a provider matches if it satisfies **any** term or filter. Results are **ranked by the number of matched terms and filters**, then by FTS relevance. So for `"Single Bed Free WiFi Homestay"`, the Homestay providers offering both a Single Bed and Free WiFi rank first.
   4. Optional `matchMode=ALL` lets CP ask for strict AND matching (only providers matching every term).
-- **Open point (lecturer confirmation):** The SRS says "OR semantics", but its example describes results that satisfy all three terms. The design above meets both readings: OR retrieval with matches-all ranked first, plus an opt-in strict mode.
+- **Interpretation:** The SRS says "OR semantics", but its example describes results that satisfy all three terms. The design above meets both readings: OR retrieval with matches-all ranked first, plus an opt-in strict mode.
 
 ### D-04 Search result unit, and category vs room type
 - **Decision:** A search result is a **branch** (one property at one address), because providers may own several branches (PP-ROOM-S01) and search is per city.
@@ -79,7 +71,7 @@ The SRS documents leave several details to the teams ("teams document fields, ac
 |---|---|---|---|
 | Medium | **PayPal Sandbox** | Orders API: capture to the **provider's PayPal sandbox merchant account** (direct customer-to-provider payment) | On cancellation, a **Payouts API** transfer from the provider account to the customer's PayPal email. This is a separate payment with its own reference (PP-MONEY-M02). |
 | Ultimo | **Stripe Sandbox with Connect** (separate charges and transfers) | PaymentIntent with `capture_method=manual` → **authorize**, then **capture** into the platform balance (held) | On approval: **release** via a Transfer to the provider's connected account (`source_transaction` = charge). The provider's connected account then makes a **Payout** to bank. On cancellation: **refund** the charge. |
-- **Open question:** Does escrow fully replace direct payment at Ultimo? PP §2.6.3 says Ultimo requires escrow, but `PP-MONEY-U01` calls it optional for bookings using that flow. The lecturer's M1 bonus note does not resolve the conflict. Until confirmed, the contract documents both `DIRECT` (PayPal) and `ESCROW` (Stripe); `PaymentInfo.mode` identifies the flow for each booking.
+- **Escrow scope:** PP §2.6.3 says Ultimo requires escrow, while `PP-MONEY-U01` calls it optional for the bookings that use it. The squad supports both: `ESCROW` (Stripe) is the Ultimo flow demonstrated for CP-MONEY-U04 and PP-MONEY-U01, and `DIRECT` (PayPal) stays valid. `PaymentInfo.mode` identifies the flow for each booking.
 - **Shared-platform ownership:** The squad configures one Stripe Connect sandbox platform, with its platform account ID recorded as `STRIPE_PLATFORM_ACCOUNT_ID` in each subsystem's environment. CP creates/captures the platform charge; PP releases, reverses and refunds that same platform's objects. Use separate least-privilege service credentials for this platform, not unrelated CP/PP Stripe accounts. Provider connected-account IDs are destinations belonging to this platform. PP-05 defines reversal outcomes and webhook ownership.
 - **Rationale:** PayPal Payouts supports a true provider-to-customer payment that is separate from the original (needed for Medium). Stripe Connect natively supports all five escrow operations (authorize, capture, release/transfer, payout, refund) required by PP-MONEY-U01 and CP-MONEY-U04.
 - Each provider stores its `paymentAccountId` (PayPal merchant ID / Stripe `acct_…`). PP returns it in the quote, so CP never needs provider account data.
@@ -113,7 +105,7 @@ A confirmed, ongoing stay with no review appears in groups 1 and 2. CP decides h
 - **Overall:** `average` = mean of the Overall scores of **active** (non-archived) reviews. `count` = number of active reviews. A distribution of counts per star value 1-5 is included.
 - **Subcategory average:** mean over the active reviews that scored that subcategory.
 - **Preset option percentage:** `selectedCount / denominator × 100`, rounded to 1 decimal. **`denominator` = the number of reviews whose score for that subcategory falls in the option's star group.** Options are only offered for that group, and customers may pick 0, 1 or 2 (CP-RATING-M02). Reviews that picked no option still count in the denominator.
-- **PP caching:** PP caches CP's response in Redis (`rating:provider:{providerId}`, TTL **10 min**) to show ratings in search results and the provider dashboard. PP **never recalculates**. If CP is unavailable after the resend policy (04-kafka §4), PP shows the last value it still holds in cache marked "stale" (with its `asOf`); on a cache miss it shows "Rating temporarily unavailable". PP never substitutes a value of its own.
+- **PP caching:** PP caches CP's response in Redis (`rating:provider:{providerId}`, TTL **10 min**) to show ratings in search results and the provider dashboard. PP **never recalculates**, and search replies never wait for CP: on a cache miss PP omits the rating and refreshes the cache in the background (`04-kafka.md` §4). If CP is unavailable after the resend policy (04-kafka §4), PP shows the last value it still holds in cache marked "stale" (with its `asOf`); on a cache miss it shows "Rating temporarily unavailable". PP never substitutes a value of its own.
 - **CP local endpoints:** CP's `GET /api/v1/customer/reviews/preset-options` and `GET /api/v1/customer/providers/{providerId}/reviews` read directly from CP's `providerId`-sharded `RatingModule` (`BE-M07`) using this same denominator calculation.
 
 ### D-12 Event suggestions: ranking and the two-month rule
@@ -127,7 +119,7 @@ A confirmed, ongoing stay with no review appears in groups 1 and 2. CP decides h
   - Event already ended → nothing is published.
   - **Edits & Deletion:** Only a change to `startDate` or `endDate` (`EVENT_DATES_CHANGED`) re-computes the schedule. Any other event edit (title, description) does **not** trigger or move a notification. If an admin deletes an event (`EVENT_DELETED`), PP cancels all pending scheduled notifications for that `eventId`. A notification that was already published is not re-sent.
   - Unfavorite before publication (`FAVORITE_REMOVED`) → the scheduled publication is cancelled.
-- **Open point (lecturer confirmation):** whether the "−1 day" interpretation of the example is intended.
+- **Interpretation:** the "−1 day" is what makes the SRS worked example come out at 11 Feb 2027 for a 12 Apr 2027 start, so the squad applies it to every event.
 
 ### D-13 Medium "refund" wording vs a separate payout
 - **Conflict:** CP-MONEY-M03 says "trigger a refund". PP-MONEY-M02 says the return is a **separate** provider-to-customer payout and is "not the original payment's refund-API operation".

@@ -52,7 +52,7 @@ Every operation references these types. Field types use JSON Schema names (`stri
 |---|---|---|
 | `SIMULATED` | Simplex | Not used by this squad (no Kafka binding for the simulated order). Kept in the enum for schema compatibility. |
 | `DIRECT` | Medium | Direct customer-to-provider sandbox payment. The return is a separate provider payout (PP-MONEY-M01, M02). |
-| `ESCROW` | Ultimo (optional; M1 bonus) | Authorize → capture (held) → release on approval / refund on cancellation (PP-MONEY-U01). Replaces `DIRECT` only for the bookings that use it; `DIRECT` stays valid otherwise (D-07). |
+| `ESCROW` | Ultimo | Authorize → capture (held) → release on approval / refund on cancellation (PP-MONEY-U01). Replaces `DIRECT` only for the bookings that use it; `DIRECT` stays valid otherwise (D-07). |
 
 ### PaymentGateway
 `NONE` (simulated), `PAYPAL_SANDBOX`, `STRIPE_SANDBOX`. See Decision D-07.

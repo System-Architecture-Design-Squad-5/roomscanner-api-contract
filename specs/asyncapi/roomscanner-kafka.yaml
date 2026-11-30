@@ -4183,8 +4183,8 @@ components:
       - SIMULATED
       - DIRECT
       - ESCROW
-      description: SIMULATED = Simplex, DIRECT = Medium, ESCROW = optional Ultimo flow that replaces DIRECT for the bookings
-        that use it (Decision D-07).
+      description: SIMULATED = Simplex (not used by this squad), DIRECT = Medium, ESCROW = the squad's Ultimo flow; DIRECT
+        stays valid for bookings that use it (Decision D-07).
     PaymentGateway:
       type: string
       enum:

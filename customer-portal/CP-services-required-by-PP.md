@@ -16,4 +16,4 @@ Customer Portal implements these partner-facing services inside its **Modular Mo
 | [CP-02-customer-membership.md](./CP-02-customer-membership.md) | `CP-OP-02 GetCustomerMembership` | `rs.membership.request.v1` → `rs.membership.response.v1` | Verifies active `PREMIUM` membership status from `countryOfResidence`-sharded customer accounts. |
 | [CP-04-regional-event-favorites.md](./CP-04-regional-event-favorites.md) | `CP-OP-05 EventFavoriteChanged` | `rs.event.favorite.v1` (one-way) | Publishes `FAVORITE_ADDED`, `FAVORITE_REMOVED`, `EVENT_DATES_CHANGED` and `EVENT_DELETED` events to trigger PP top-2 stay suggestions. |
 
-CP-OP-03 (Simplex simulated order) and CP-OP-04 (booking-event webhook) were removed in v2.0.0. CP consumes booking status changes from `rs.booking.events.v1` ([PP-04](../provider-portal/PP-04-booking-status-events.md)).
+CP-OP-03 (Simplex simulated order) and CP-OP-04 (booking-event webhook) are not part of this contract. CP consumes booking status changes from `rs.booking.events.v1` ([PP-04](../provider-portal/PP-04-booking-status-events.md)).
