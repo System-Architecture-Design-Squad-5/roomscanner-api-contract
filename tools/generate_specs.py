@@ -704,7 +704,7 @@ BOOKING_EVENT = {"eventId": "11112222-0000-4000-8000-000000000001", "eventType":
                  "occurredAt": "2026-12-01T09:15:40Z", "sequence": 2, "booking": CONFIRMED, "emailData": EMAIL}
 DIST = {"1": 0, "2": 0, "3": 1, "4": 1, "5": 3}
 STATS = {
-    "providerId": IDS["provider"], "asOf": "2026-12-01T04:00:00Z", "totalReviews": 5,
+    "providerId": IDS["provider"], "asOf": "2026-12-01T04:00:01Z", "totalReviews": 5,
     "overall": {"average": 4.4, "count": 5, "distribution": DIST},
     "subcategories": [{
         "subcategory": "SERVICE", "average": 4.2, "count": 5, "distribution": {"1": 0, "2": 0, "3": 1, "4": 2, "5": 2},
@@ -913,17 +913,17 @@ A_MSG = {
                                   [("confirmed", env_example("BOOKING_CONFIRMED", "PP", BOOKING_EVENT, correlation=IDS["booking"], mid="11112222-0000-4000-8000-0000000000e1", ts="2026-12-01T09:15:40Z"))]),
     "RatingStatisticsRequest": message("RatingStatisticsRequest", "Rating statistics request", "PP asks CP for provider statistics on demand (CP-OP-01).",
                                        ["GET_RATING_STATISTICS"], ["RatingStatisticsRequest"], "providerId",
-                                       [("request", env_example("GET_RATING_STATISTICS", "PP", {"providerId": IDS["provider"], "include": ["OVERALL", "SUBCATEGORIES", "PRESET_OPTIONS", "COMMENTS"], "commentsLimit": 10}, "rs.rating-stats.response.v1", correlation="0c4a7d22-0000-4000-8000-00000000c0aa", mid="0c4a7d22-0000-4000-8000-00000000c001"))]),
+                                       [("request", env_example("GET_RATING_STATISTICS", "PP", {"providerId": IDS["provider"], "include": ["OVERALL", "SUBCATEGORIES", "PRESET_OPTIONS", "COMMENTS"], "commentsLimit": 10}, "rs.rating-stats.response.v1", correlation="0c4a7d22-0000-4000-8000-00000000c0aa", mid="0c4a7d22-0000-4000-8000-00000000c001", ts="2026-12-01T04:00:00Z"))]),
     "RatingStatisticsResponse": message("RatingStatisticsResponse", "Rating statistics response", "CP answers with the same correlationId.",
                                         ["GET_RATING_STATISTICS_RESULT"], ["RatingStatistics", "Error"], "providerId",
-                                        [("result", env_example("GET_RATING_STATISTICS_RESULT", "CP", STATS, status="OK", correlation="0c4a7d22-0000-4000-8000-00000000c0aa", mid="0c4a7d22-0000-4000-8000-00000000c002"))]),
+                                        [("result", env_example("GET_RATING_STATISTICS_RESULT", "CP", STATS, status="OK", correlation="0c4a7d22-0000-4000-8000-00000000c0aa", mid="0c4a7d22-0000-4000-8000-00000000c002", ts="2026-12-01T04:00:01Z"))]),
     "MembershipRequest": message("MembershipRequest", "Membership request", "PP verifies a customer's membership (CP-OP-02).",
                                  ["GET_MEMBERSHIP"], ["MembershipRequest"], "customerId",
                                  [("request", env_example("GET_MEMBERSHIP", "PP", {"customerId": IDS["customer"]}, "rs.membership.response.v1"))]),
     "MembershipResponse": message("MembershipResponse", "Membership response", "CP answers with the same correlationId.",
                                   ["GET_MEMBERSHIP_RESULT"], ["Membership", "Error"], "customerId",
                                   [("result", env_example("GET_MEMBERSHIP_RESULT", "CP", MEMBER, status="OK", mid="6b0e2a71-0000-4000-8000-00000000a104"))]),
-    "EventFavoriteChanged": message("EventFavoriteChanged", "Event favorite changed", "CP tells PP that a Premium customer favorited or unfavorited an event, or that its dates changed or it was deleted (CP-OP-05).",
+    "EventFavoriteChanged": message("EventFavoriteChanged", "Event favorite changed", "CP tells PP that an active Premium customer favorited an event, any customer unfavorited an event, or an admin changed event dates or deleted an event (CP-OP-05).",
                                     ["FAVORITE_ADDED", "FAVORITE_REMOVED", "EVENT_DATES_CHANGED", "EVENT_DELETED"], ["EventFavoriteChanged"], "eventId",
                                     [("added", env_example("FAVORITE_ADDED", "CP", {"changeType": "FAVORITE_ADDED", "favoriteId": "fa7e0000-0000-4000-8000-000000000b02", "customerId": "7d1e2f30-0000-4000-8000-000000000902", "favoritedAt": "2026-12-12T03:00:00Z", "event": EVENT},
                                                            correlation="fa7e0000-0000-4000-8000-000000000b02", mid="3e550000-0000-4000-8000-000000000d01", ts="2026-12-12T03:00:00Z"))]),
@@ -1008,7 +1008,7 @@ _more("EventFavoriteChanged", [
     ("removed", env_example("FAVORITE_REMOVED", "CP", {"changeType": "FAVORITE_REMOVED", "favoriteId": "fa7e0000-0000-4000-8000-000000000b02",
                                                         "customerId": "7d1e2f30-0000-4000-8000-000000000902", "event": EVENT},
                             correlation="fa7e0000-0000-4000-8000-000000000b02", mid="3e550000-0000-4000-8000-000000000d02", ts="2027-01-05T03:00:00Z")),
-    ("datesChanged", env_example("EVENT_DATES_CHANGED", "CP", {"changeType": "EVENT_DATES_CHANGED", "event": dict(EVENT, startDate="2027-04-14", endDate="2027-04-20")},
+    ("datesChanged", env_example("EVENT_DATES_CHANGED", "CP", {"changeType": "EVENT_DATES_CHANGED", "event": dict(EVENT, startDate="2027-04-14", endDate="2027-04-20", searchRoute="/search?city=Viet%20Tri&country=VN&checkIn=2027-04-14&checkOut=2027-04-15")},
                                  correlation=IDS["event"], mid="3e550000-0000-4000-8000-000000000d03", ts="2027-01-06T03:00:00Z")),
     ("eventDeleted", env_example("EVENT_DELETED", "CP", {"changeType": "EVENT_DELETED", "event": EVENT},
                                  correlation=IDS["event"], mid="3e550000-0000-4000-8000-000000000d04", ts="2027-01-07T03:00:00Z")),
@@ -1081,6 +1081,7 @@ _more("BookingResponse", [
     ("eligibilityNotFound", _err("GET_ELIGIBILITY_RESULT", "RESOURCE_NOT_FOUND", 404, "The booking does not exist.")),
 ])
 _more("RatingStatisticsResponse", [
+    ("invalidCursor", _err("GET_RATING_STATISTICS_RESULT", "INVALID_CURSOR", 400, "The commentsCursor is invalid or has expired.")),
     ("shardUnavailable", _err("GET_RATING_STATISTICS_RESULT", "SERVICE_UNAVAILABLE", 503, "Rating statistics shard is temporarily unavailable.")),
 ])
 _more("MembershipResponse", [
@@ -1128,9 +1129,9 @@ def aop(action, ch, title, desc, reply=None, group=None):
 operations = {
     "serveSearchRequests": aop("receive", "searchRequest", "Serve search requests", "PP consumes search requests and replies on rs.search.response.v1 with the same correlationId (PP-SEARCH-U02, PP-ROOM-U02).", "searchResponse", "pp-search-service"),
     "serveBookingRequests": aop("receive", "bookingRequest", "Serve booking requests", "PP consumes quote/booking/cancellation requests. Both booking-service instances join the same consumer group, so Kafka fails over to the redundant instance (PP-BOOK-U01).", "bookingResponse", "pp-booking-service"),
-    "publishBookingEvents": aop("send", "bookingEvents", "Publish booking status events", "PP publishes every booking transition through a transactional outbox (PP-OP-11)."),
+    "publishBookingEvents": aop("send", "bookingEvents", "Publish booking status events", "PP publishes every booking transition through a transactional outbox (PP-OP-11). CP consumes in two independent groups: cp-booking-events (BookingModule) and cp-payment-events (PaymentModule)."),
     "requestRatingStatistics": aop("send", "ratingStatsRequest", "Request rating statistics", "PP requests provider statistics on demand and resends on timeout (PP-RATING-U01, U02, INT-U03). Served by CP's Modular Monolith RatingModule; a second monolith instance joins group cp-rating-service for redundancy (CP-RATING-U01).", "ratingStatsResponse"),
-    "requestMembership": aop("send", "membershipRequest", "Request membership", "PP verifies Premium membership before applying a discount (Decision D-06). Served by CP's Modular Monolith EventModule (group cp-membership-service).", "membershipResponse"),
+    "requestMembership": aop("send", "membershipRequest", "Request membership", "PP verifies Premium membership before applying a discount (Decision D-06). Served by CP's Modular Monolith MembershipModule (group cp-membership-service).", "membershipResponse"),
     "receiveEventFavorites": aop("receive", "eventFavorite", "Receive event favorite changes", "PP schedules or publishes regional event notifications (Decision D-12).", group="pp-event-service"),
     "publishEventNotifications": aop("send", "eventNotification", "Publish regional event notifications", "PP publishes to the CP-created topic; CP's dedicated consumer (group cp-event-notification-consumer) displays it to eligible Premium customers (PP-EVENT-U01, U02; CP-EVENT-U02)."),
 }
@@ -1143,7 +1144,7 @@ async_doc = {
         "description": (
             "The squad API contract between Provider Portal and Customer Portal. Kafka is the only CP <-> PP transport (INT-U01 to INT-U03). Provider Portal (PP) runs a Microservices "
             "architecture (BE-U01 to BE-U09), while Customer Portal (CP) runs a Modular Monolith architecture (BE-M01 to BE-M08) "
-            "via PartnerIntegrationModule. Operations are described from the Provider Portal's point of view: `receive` operations "
+            "where each partner-facing business module owns its own Kafka adapter (`api/external/partner/kafka/*`). Operations are described from the Provider Portal's point of view: `receive` operations "
             "are served by PP, `send` operations are produced by PP. The Customer Portal performs the mirror operation on each channel.\n\n"
             "Every message uses the envelope in `common/04-kafka.md` Section 1. Requests carry `replyTo`; responses copy the "
             "request's `correlationId` (INT-U02). A resend keeps the `correlationId`, gets a new `messageId` and increments `attempt` "

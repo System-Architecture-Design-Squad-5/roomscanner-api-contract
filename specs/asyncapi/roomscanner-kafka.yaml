@@ -5,7 +5,7 @@ info:
   title: RoomScanner Squad - Kafka Integration (PP Microservices <-> CP Modular Monolith)
   version: 1.0.0
   description: |-
-    The squad API contract between Provider Portal and Customer Portal. Kafka is the only CP <-> PP transport (INT-U01 to INT-U03). Provider Portal (PP) runs a Microservices architecture (BE-U01 to BE-U09), while Customer Portal (CP) runs a Modular Monolith architecture (BE-M01 to BE-M08) via PartnerIntegrationModule. Operations are described from the Provider Portal's point of view: `receive` operations are served by PP, `send` operations are produced by PP. The Customer Portal performs the mirror operation on each channel.
+    The squad API contract between Provider Portal and Customer Portal. Kafka is the only CP <-> PP transport (INT-U01 to INT-U03). Provider Portal (PP) runs a Microservices architecture (BE-U01 to BE-U09), while Customer Portal (CP) runs a Modular Monolith architecture (BE-M01 to BE-M08) where each partner-facing business module owns its own Kafka adapter (`api/external/partner/kafka/*`). Operations are described from the Provider Portal's point of view: `receive` operations are served by PP, `send` operations are produced by PP. The Customer Portal performs the mirror operation on each channel.
 
     Every message uses the envelope in `common/04-kafka.md` Section 1. Requests carry `replyTo`; responses copy the request's `correlationId` (INT-U02). A resend keeps the `correlationId`, gets a new `messageId` and increments `attempt` (INT-U03). Delivery is at-least-once and responders are idempotent.
 defaultContentType: application/json
@@ -269,7 +269,8 @@ operations:
     channel:
       $ref: '#/channels/bookingEvents'
     title: Publish booking status events
-    description: PP publishes every booking transition through a transactional outbox (PP-OP-11).
+    description: 'PP publishes every booking transition through a transactional outbox (PP-OP-11). CP consumes in two independent
+      groups: cp-booking-events (BookingModule) and cp-payment-events (PaymentModule).'
     messages:
     - $ref: '#/channels/bookingEvents/messages/bookingStatusEvent'
   requestRatingStatistics:
@@ -292,7 +293,7 @@ operations:
       $ref: '#/channels/membershipRequest'
     title: Request membership
     description: PP verifies Premium membership before applying a discount (Decision D-06). Served by CP's Modular Monolith
-      EventModule (group cp-membership-service).
+      MembershipModule (group cp-membership-service).
     messages:
     - $ref: '#/channels/membershipRequest/messages/membershipRequest'
     reply:
@@ -3318,8 +3319,8 @@ components:
           source: PP
           replyTo: rs.rating-stats.response.v1
           attempt: 1
-          deadline: '2026-12-01T03:00:20Z'
-          timestamp: '2026-12-01T03:00:00Z'
+          deadline: '2026-12-01T04:00:20Z'
+          timestamp: '2026-12-01T04:00:00Z'
           payload:
             providerId: 5b1c2d3e-0000-4000-8000-000000000150
             include:
@@ -3424,12 +3425,12 @@ components:
           type: GET_RATING_STATISTICS_RESULT
           schemaVersion: '1.0'
           source: CP
-          timestamp: '2026-12-01T03:00:00Z'
+          timestamp: '2026-12-01T04:00:01Z'
           status: OK
           causationId: 0c4a7d22-0000-4000-8000-00000000c001
           payload:
             providerId: 5b1c2d3e-0000-4000-8000-000000000150
-            asOf: '2026-12-01T04:00:00Z'
+            asOf: '2026-12-01T04:00:01Z'
             totalReviews: 5
             overall:
               average: 4.4
@@ -3586,7 +3587,7 @@ components:
                 text: Lovely hosts and a great breakfast.
                 createdAt: '2026-10-02T08:00:00Z'
                 updatedAt: '2026-10-02T08:00:00Z'
-      - name: shardUnavailable
+      - name: invalidCursor
         payload:
           messageId: 6b0e2a71-0000-4000-8000-00000000b130
           correlationId: 0c4a7d22-0000-4000-8000-00000000c0aa
@@ -3594,7 +3595,25 @@ components:
           type: GET_RATING_STATISTICS_RESULT
           schemaVersion: '1.0'
           source: CP
-          timestamp: '2026-12-01T03:00:01Z'
+          timestamp: '2026-12-01T04:00:01Z'
+          status: ERROR
+          causationId: 0c4a7d22-0000-4000-8000-00000000c001
+          payload:
+            error:
+              code: INVALID_CURSOR
+              httpStatus: 400
+              message: The commentsCursor is invalid or has expired.
+              requestId: 0c4a7d22-0000-4000-8000-00000000c001
+              timestamp: '2026-12-01T04:00:01Z'
+      - name: shardUnavailable
+        payload:
+          messageId: 6b0e2a71-0000-4000-8000-00000000b131
+          correlationId: 0c4a7d22-0000-4000-8000-00000000c0aa
+          traceId: 7ace0000-0000-4000-8000-000000000001
+          type: GET_RATING_STATISTICS_RESULT
+          schemaVersion: '1.0'
+          source: CP
+          timestamp: '2026-12-01T04:00:01Z'
           status: ERROR
           causationId: 0c4a7d22-0000-4000-8000-00000000c001
           payload:
@@ -3603,7 +3622,7 @@ components:
               httpStatus: 503
               message: Rating statistics shard is temporarily unavailable.
               requestId: 0c4a7d22-0000-4000-8000-00000000c001
-              timestamp: '2026-12-01T03:00:01Z'
+              timestamp: '2026-12-01T04:00:01Z'
     MembershipRequest:
       name: MembershipRequest
       title: Membership request
@@ -3767,7 +3786,7 @@ components:
             validUntil: '2027-08-01T00:00:00Z'
       - name: customerNotFound
         payload:
-          messageId: 6b0e2a71-0000-4000-8000-00000000b131
+          messageId: 6b0e2a71-0000-4000-8000-00000000b132
           correlationId: c0ffee00-0000-4000-8000-000000000009
           traceId: 7ace0000-0000-4000-8000-000000000001
           type: GET_MEMBERSHIP_RESULT
@@ -3786,8 +3805,8 @@ components:
     EventFavoriteChanged:
       name: EventFavoriteChanged
       title: Event favorite changed
-      summary: CP tells PP that a Premium customer favorited or unfavorited an event, or that its dates changed or it was
-        deleted (CP-OP-05).
+      summary: CP tells PP that an active Premium customer favorited an event, any customer unfavorited an event, or an admin
+        changed event dates or deleted an event (CP-OP-05).
       contentType: application/json
       correlationId:
         $ref: '#/components/correlationIds/envelopeCorrelation'
@@ -3907,8 +3926,8 @@ components:
                 - status
               - required:
                 - idempotencyKey
-        description: CP tells PP that a Premium customer favorited or unfavorited an event, or that its dates changed or it
-          was deleted (CP-OP-05).
+        description: CP tells PP that an active Premium customer favorited an event, any customer unfavorited an event, or
+          an admin changed event dates or deleted an event (CP-OP-05).
       bindings:
         kafka:
           key:
@@ -3986,7 +4005,7 @@ components:
               timeZone: Asia/Ho_Chi_Minh
               startDate: '2027-04-14'
               endDate: '2027-04-20'
-              searchRoute: /search?city=Viet%20Tri&country=VN&checkIn=2027-04-12&checkOut=2027-04-13
+              searchRoute: /search?city=Viet%20Tri&country=VN&checkIn=2027-04-14&checkOut=2027-04-15
       - name: eventDeleted
         payload:
           messageId: 3e550000-0000-4000-8000-000000000d04
