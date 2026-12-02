@@ -71,7 +71,7 @@ The SRS documents leave several details to the teams ("teams document fields, ac
 |---|---|---|---|
 | Medium | **PayPal Sandbox** | Orders API: capture to the **provider's PayPal sandbox merchant account** (direct customer-to-provider payment) | On cancellation, a **Payouts API** transfer from the provider account to the customer's PayPal email. This is a separate payment with its own reference (PP-MONEY-M02). |
 | Ultimo | **Stripe Sandbox with Connect** (separate charges and transfers) | PaymentIntent with `capture_method=manual` → **authorize**, then **capture** into the platform balance (held) | On approval: **release** via a Transfer to the provider's connected account (`source_transaction` = charge). The provider's connected account then makes a **Payout** to bank. On cancellation: **refund** the charge. |
-- **Escrow scope:** PP §2.6.3 says Ultimo requires escrow, while `PP-MONEY-U01` calls it optional for the bookings that use it. The squad supports both: `ESCROW` (Stripe) is the Ultimo flow demonstrated for CP-MONEY-U04 and PP-MONEY-U01, and `DIRECT` (PayPal) stays valid. `PaymentInfo.mode` identifies the flow for each booking.
+- **Escrow scope:** PP §2.6.3 says Ultimo requires escrow, while `PP-MONEY-U01` calls it optional for the bookings that use it. `ESCROW` (Stripe Connect Sandbox) is the Ultimo flow implemented and used exclusively by Squad 5 CP (`TS-03a`, `TS-03b`). `DIRECT` (PayPal Sandbox) stays valid in the contract schema for Medium-tier compatibility, though CP does not initiate `DIRECT` bookings. `PaymentInfo.mode` identifies the flow for each booking.
 - **Shared-platform ownership:** The squad configures one Stripe Connect sandbox platform, with its platform account ID recorded as `STRIPE_PLATFORM_ACCOUNT_ID` in each subsystem's environment. CP creates/captures the platform charge; PP releases, reverses and refunds that same platform's objects. Use separate least-privilege service credentials for this platform, not unrelated CP/PP Stripe accounts. Provider connected-account IDs are destinations belonging to this platform. PP-05 defines reversal outcomes and webhook ownership.
 - **Rationale:** PayPal Payouts supports a true provider-to-customer payment that is separate from the original (needed for Medium). Stripe Connect natively supports all five escrow operations (authorize, capture, release/transfer, payout, refund) required by PP-MONEY-U01 and CP-MONEY-U04.
 - Each provider stores its `paymentAccountId` (PayPal merchant ID / Stripe `acct_…`). PP returns it in the quote, so CP never needs provider account data.
@@ -93,7 +93,7 @@ PP supplies `status` and the dates. CP combines them with its own review data (C
 | 2. Not Reviewed | `status ∈ {CONFIRMED, COMPLETED}`, today ≥ `checkInDate`, and CP has **no** review for this booking |
 | 3. Past | Reviewed by the customer, and today > `checkOutDate` |
 | (Cancelled) | `status = CANCELLED`, shown in a separate filter in CP |
-A confirmed, ongoing stay with no review appears in groups 1 and 2. CP decides how to present that overlap.
+A confirmed, ongoing stay with no review appears in **both** `1. Pending and Active` and `2. Not Reviewed` (CP `DOM-08`).
 - **CP Modular Monolith implementation:** CP's `BookingModule` (`GET /api/v1/customer/bookings?group=PENDING_AND_ACTIVE|NOT_REVIEWED|PAST|CANCELLED`) fetches bookings via `PP-OP-08` and joins them in-process with `RatingModule` via `IRatingExternalService` (`ReviewedBookingIdsDto`).
 
 ### D-10 Review eligibility (PP-BOOK-S01, PP-RATING-S01, CP-RATING-S01)
@@ -110,7 +110,7 @@ A confirmed, ongoing stay with no review appears in groups 1 and 2. CP decides h
 
 ### D-12 Event suggestions: ranking and the two-month rule
 - **Candidates (`PP-EVENT-S02`, `CP-EVENT-M02`):** Active branches in the event's city and country with at least one available room for the event dates.
-- **Rank:** Highest CP `overallAverage` first, then most `totalReviews`, lowest `lowestPricePerNight`, and ascending `branchId`. Branches with no reviews rank after rated ones. Take at most one branch per `providerId`. If fewer than two qualify, return what is available, with a `reason`.
+- **Rank:** Highest CP `overallAverage` first, then most `totalReviews`, lowest `lowestPricePerNight`, and ascending `branchId`. Branches with no reviews rank after rated ones. Take at most one branch per `providerId`. If fewer than two qualify, return what is available (an empty or single-element `suggestions` array; CP uses `suggestions.length` to render empty or single-suggestion states).
 - **Missing statistics:** If a candidate's statistics are unavailable and not cached, PP keeps the notification scheduled and retries it. Missing statistics are not a zero rating or evidence that no rooms are available.
 - **Two-month rule (Ultimo, CP-EVENT-U03, PP-EVENT-U02):**
   - `notificationWindowStart = (eventStartDate − 2 calendar months − 1 day)` at 00:00 in the event's time zone. This reproduces the SRS worked example: an event starting **12 Apr 2027** gives a window start of **11 Feb 2027**.

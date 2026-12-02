@@ -51,11 +51,11 @@ Every operation references these types. Field types use JSON Schema names (`stri
 | Value | Level | Description |
 |---|---|---|
 | `SIMULATED` | Simplex | Not used by this squad (no Kafka binding for the simulated order). Kept in the enum for schema compatibility. |
-| `DIRECT` | Medium | Direct customer-to-provider sandbox payment. The return is a separate provider payout (PP-MONEY-M01, M02). |
-| `ESCROW` | Ultimo | Authorize → capture (held) → release on approval / refund on cancellation (PP-MONEY-U01). Replaces `DIRECT` only for the bookings that use it; `DIRECT` stays valid otherwise (D-07). |
+| `DIRECT` | Medium | Direct customer-to-provider sandbox payment. The return is a separate provider payout (PP-MONEY-M01, M02). Retained for Medium-tier schema compatibility; Squad 5 CP operates exclusively in `ESCROW` mode (`TS-03a`, `TS-03b`). |
+| `ESCROW` | Ultimo | Authorize → capture (held) → release on approval / refund on cancellation (PP-MONEY-U01). Used exclusively by Squad 5 CP (`TS-03a`, `TS-03b`); `DIRECT` stays valid in the schema for Medium-tier compatibility (D-07). |
 
 ### PaymentGateway
-`NONE` (simulated), `PAYPAL_SANDBOX`, `STRIPE_SANDBOX`. See Decision D-07.
+`NONE` (simulated), `PAYPAL_SANDBOX` (Medium-tier compatibility only; not initiated by Squad 5 CP), `STRIPE_SANDBOX` (Squad 5 CP's active gateway). See Decision D-07.
 
 ### PaymentState (payer-side state reported by CP in the booking request)
 | Value | Used with |
@@ -240,7 +240,7 @@ Everything in `RoomSummary`, plus:
 | amount | Money | yes | Must equal `quote.priceBreakdown.total` |
 | paidAt | string | yes (DIRECT/ESCROW) | UTC timestamp |
 
-The schemas enforce the payment-mode combinations: SIMULATED uses gateway `NONE` and state `SIMULATED_ISSUED` with no real-payment references/time; DIRECT uses `PAYPAL_SANDBOX` and `CAPTURED`, requiring payment reference and paid time; ESCROW uses `STRIPE_SANDBOX` and `CAPTURED_HELD`, requiring payment reference, charge reference and paid time. Empty references are invalid. Monetary equality, gateway ownership and metadata binding are backend validations in PP-03.
+The schemas enforce the payment-mode combinations: SIMULATED uses gateway `NONE` and state `SIMULATED_ISSUED` with no real-payment references/time; DIRECT uses `PAYPAL_SANDBOX` and `CAPTURED`, requiring payment reference and paid time (Medium-tier compatibility only; Squad 5 CP does not initiate `DIRECT` bookings); ESCROW uses `STRIPE_SANDBOX` and `CAPTURED_HELD`, requiring payment reference, charge reference and paid time. Empty references are invalid. Monetary equality, gateway ownership and metadata binding are backend validations in PP-03.
 
 ### BookingSummary
 | Field | Type | Required | Notes |
