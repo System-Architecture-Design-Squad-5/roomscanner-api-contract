@@ -16,7 +16,7 @@ PP performs **authoritative** retrieval. CP only renders the results. All four o
 | `/rooms/{roomId}` | PP-OP-04 |
 
 - CP offers a city selector for `VN` and `SG` and supplies a default city on the homepage, for example Ho Chi Minh City. PP-OP-01 requires a city and rejects cities outside the squad's region.
-- When the customer's JWE indicates active Premium, CP's `SearchModule` sends `membershipTier=PREMIUM` on PP-OP-03 and PP-OP-04. The returned `premiumPricePerNight` is for display; [the quote](PP-02-pricing-and-discounts.md) determines the amount CP charges.
+- When CP's read-time `PremiumPeriod` check confirms active Premium, CP's `SearchModule` sends `membershipTier=PREMIUM` on PP-OP-03 and PP-OP-04. The returned `premiumPricePerNight` is for display; [the quote](PP-02-pricing-and-discounts.md) determines the amount CP charges.
 - **Ratings and comments are not in these replies** (lecturer clarification of PP-SEARCH-S02, 30 Nov 2026): CP owns them. CP's `SearchModule` adds them to each result in-process from `RatingModule` via `IRatingExternalService`, keyed by `providerId` (summaries for result lists, `ProviderPublicReviewsDto` for the review page `GET /api/v1/customer/providers/{providerId}/reviews`).
 - PP's own frontend (provider room search, receptionist dashboard) does show ratings and comments. PP gets them from CP with CP-OP-01; that view is PP-internal and not part of this contract.
 

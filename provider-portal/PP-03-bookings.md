@@ -173,12 +173,12 @@ On a paid rejection, lock the quote and record the [D-14 outcome](../common/03-a
 ```
 
 ### Variants by payment mode
-`SIMULATED` (Simplex) is not used by this squad; it remains in the `PaymentMode` enum only for schema compatibility.
+`SIMULATED` (Simplex) is not used by this squad; it remains in the `PaymentMode` enum only for schema compatibility. Squad 5 CP submits bookings exclusively in Ultimo `ESCROW` (`STRIPE_SANDBOX`) mode (`TS-03a`, `TS-03b`); `DIRECT` (`PAYPAL_SANDBOX`) remains valid in the contract schema for Medium-tier compatibility.
 
 | Level | `payment` sent by CP | What PP does |
 |---|---|---|
-| Medium | `{ "mode": "DIRECT", "gateway": "PAYPAL_SANDBOX", "orderId": "o-…", "paymentReference": "<PayPal capture ID>", "state": "CAPTURED", ... }` | Verifies the capture landed in the provider's merchant account, then reserves. Approval makes no second charge. If the booking is terminally rejected, PP refunds the unbound capture itself (D-14). |
-| Ultimo | as in the example | Verifies the capture is held in the platform balance. On approval it releases the funds; on cancellation it refunds them (PP-05). |
+| Medium *(schema compatibility; not initiated by Squad 5 CP)* | `{ "mode": "DIRECT", "gateway": "PAYPAL_SANDBOX", "orderId": "o-…", "paymentReference": "<PayPal capture ID>", "state": "CAPTURED", ... }` | Verifies the capture landed in the provider's merchant account, then reserves. Approval makes no second charge. If the booking is terminally rejected, PP refunds the unbound capture itself (D-14). |
+| Ultimo *(Squad 5 CP active flow)* | as in the example | Verifies the capture is held in the platform balance. On approval it releases the funds; on cancellation it refunds them (PP-05). |
 
 ### Errors (`status=ERROR`)
 | httpStatus | Code | What to do |
@@ -425,20 +425,20 @@ A `BookingSummary` with `status=CANCELLED`, the `cancellation` filled, and `paym
 ```
 
 ### Response payload (`GET_ELIGIBILITY_RESULT`, `status=OK`)
-| Field | Type | Notes |
-|---|---|---|
-| bookingId | string | |
-| customerId | string | |
-| providerId | string | The review target. Reviews are per **provider**, not per room. |
-| providerName | string | Company name of the accommodation provider (so CP can display and store it with the review without an extra `PP-OP-07` call) |
-| branchId | string | |
-| branchName | string | Property name of the booked branch |
-| stayStartDate / stayEndDate | string (date) | |
-| reviewableFrom | string (date) | = stayStartDate |
-| bookingStatus | BookingStatus | |
-| eligible | boolean | D-10 |
-| reason | string | When `eligible=false`: `BEFORE_STAY_START`, `BOOKING_CANCELLED`, `NOT_CONFIRMED`, or `NOT_BOOKING_OWNER` |
-| evaluatedAt | string | UTC |
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| bookingId | string | yes | |
+| customerId | string | yes | |
+| providerId | string | when owner | The review target. Reviews are per **provider**, not per room. |
+| providerName | string | when owner | Company name of the accommodation provider (so CP can display and store it with the review without an extra `PP-OP-07` call) |
+| branchId | string | when owner | |
+| branchName | string | when owner | Property name of the booked branch |
+| stayStartDate / stayEndDate | string (date) | when owner | |
+| reviewableFrom | string (date) | when owner | = stayStartDate |
+| bookingStatus | BookingStatus | when owner | |
+| eligible | boolean | yes | D-10 |
+| reason | string | when `eligible=false` | `BEFORE_STAY_START`, `BOOKING_CANCELLED`, `NOT_CONFIRMED`, or `NOT_BOOKING_OWNER` |
+| evaluatedAt | string | yes | UTC |
 
 ```json
 {
