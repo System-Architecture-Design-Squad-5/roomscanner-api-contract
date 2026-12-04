@@ -115,7 +115,7 @@ Naming: `rs.<domain>.<channel>.v<major>`. Each request topic is paired with a re
 | `rs.membership.response.v1` | CP → PP | CP | `customerId` | `GET_MEMBERSHIP_RESULT` | CP-OP-02 |
 | `rs.event.favorite.v1` | CP → PP | **CP** | `eventId` | `FAVORITE_ADDED`, `FAVORITE_REMOVED`, `EVENT_DATES_CHANGED`, `EVENT_DELETED` | CP-OP-05 |
 | `rs.event.notification.v1` | PP → CP | **CP** (CP-EVENT-U01, "Customer Portal creates the topics") | `customerId` | `REGIONAL_EVENT_NOTIFICATION` | PP-OP-13 |
-| `<topic>.dlq` | consumer → ops | topic creator | original key | original message + `errorReason` | all |
+| `<topic>.dlq` | consumer → ops | topic creator | original key | `{ originalEnvelope, errorReason, failedAt }` | all |
 
 **Topic settings:** 6 partitions; replication factor 1 (one broker on Machine 4, DEP-U04); `retention.ms` = 7 days; DLQ retention 14 days; `cleanup.policy=delete`.
 
@@ -171,16 +171,16 @@ A responder must reply within its caller's per-attempt timeout, so it cannot spe
 
 - **Delivery:** at-least-once. Producers use `acks=all` and `enable.idempotence=true`. Consumers commit offsets **after** processing. Responders are idempotent (§4).
 - **PP booking failover (`PP-BOOK-U01`):** The instances on Machines 1 and 2 share the booking store and join `pp-booking-service`. If one fails, Kafka moves its partitions to the other, which resumes from the last committed offset. CP keeps the same Kafka entry point. For PP's own frontend, the gateway routes through service discovery and the circuit breaker.
-- **CP rating failover (CP SRS §3):** `PartnerIntegrationModule` joins `cp-rating-service` on `rs.rating-stats.request.v1` in both instances of the monolith. If one fails, Kafka moves its partitions to the other. CP does not deploy a separate rating service.
+- **CP rating failover (CP SRS §3):** `RatingModule` (`rating/api/external/partner/kafka/listen`) joins `cp-rating-service` on `rs.rating-stats.request.v1` in both instances of the monolith. If one fails, Kafka moves its partitions to the other. CP does not deploy a separate rating service.
 - **Ordering:** guaranteed per key. All events for one `bookingId` arrive in order.
-- **Backend independence (`PP-SEARCH-U02`, `PP-ROOM-U02`, `PP-RATING-U01`, `CP-RATING-U01`):** CP runs its Kafka producers and consumers in `PartnerIntegrationModule`. A microservice deployment could use the same topics, envelopes and groups in §6 without a contract change.
+- **Backend independence (`PP-SEARCH-U02`, `PP-ROOM-U02`, `PP-RATING-U01`, `CP-RATING-U01`):** Each partner-facing CP module (`SearchModule`, `MembershipModule`, `EventModule`, `RatingModule`, `BookingModule`, `PaymentModule`) runs its own Kafka producers and consumers under `api/external/partner/kafka/*`. A microservice deployment could use the same topics, envelopes and groups in §6 without a contract change.
 
 ## 6. Security and ACLs
 
 | Principal | Produce | Consume (consumer groups) |
 |---|---|---|
 | `pp-svc` | `rs.search.response.v1`, `rs.booking.response.v1`, `rs.booking.events.v1`, `rs.rating-stats.request.v1`, `rs.membership.request.v1`, `rs.event.notification.v1`, PP DLQs | `rs.search.request.v1` (`pp-search-service`), `rs.booking.request.v1` (`pp-booking-service`), `rs.rating-stats.response.v1` (`pp-rating-reply`), `rs.membership.response.v1` (`pp-membership-reply`), `rs.event.favorite.v1` (`pp-event-service`) |
-| `cp-svc` | `rs.search.request.v1`, `rs.booking.request.v1`, `rs.rating-stats.response.v1`, `rs.membership.response.v1`, `rs.event.favorite.v1`, CP DLQs | `rs.search.response.v1` (`cp-search-reply`), `rs.booking.response.v1` (`cp-booking-reply`), `rs.booking.events.v1` (`cp-booking-events`), `rs.rating-stats.request.v1` (`cp-rating-service`), `rs.membership.request.v1` (`cp-membership-service`), `rs.event.notification.v1` (`cp-event-notification-consumer`, the **dedicated consumer** required by CP-EVENT-U02) |
+| `cp-svc` | `rs.search.request.v1`, `rs.booking.request.v1`, `rs.rating-stats.response.v1`, `rs.membership.response.v1`, `rs.event.favorite.v1`, CP DLQs | `rs.search.response.v1` (`cp-search-reply`), `rs.booking.response.v1` (`cp-booking-reply`), `rs.booking.events.v1` (`cp-booking-events` in `BookingModule`, `cp-payment-events` in `PaymentModule`), `rs.rating-stats.request.v1` (`cp-rating-service`), `rs.membership.request.v1` (`cp-membership-service`), `rs.event.notification.v1` (`cp-event-notification-consumer`, the **dedicated consumer** required by CP-EVENT-U02) |
 
 - Listener: `SASL_SSL` with SCRAM-SHA-512. No anonymous access. Topic auto-creation is **disabled**, so topics exist only if their creator team made them.
 - Message payloads contain no passwords, tokens or card data.

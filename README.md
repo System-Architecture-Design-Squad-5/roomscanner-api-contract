@@ -155,7 +155,7 @@ The Provider Portal and Customer Portal teams have reviewed and signed off this 
 **Points both teams confirmed by signing:**
 1. **Integration level.** Every CP↔PP request, response and event uses the **Kafka bindings** in the operation index, regardless of backend architecture. There is no partner REST API ([D-01](common/03-agreed-decisions.md#d-01-target-integration-level-and-transports)).
 2. **Payment compensation (D-14).** At Medium (`DIRECT`) PP refunds a terminally rejected, unbound capture; at Ultimo (`ESCROW`) CP refunds its own platform charge.
-3. **CP module names** used in this contract (`MembershipModule`, `EventModule`, `RatingModule`, `BookingModule`, `SearchModule`, `PartnerIntegrationModule`) match CP's C4 component diagrams (ARCH-D06).
+3. **CP module names** used in this contract (`MembershipModule`, `EventModule`, `RatingModule`, `BookingModule`, `SearchModule`, `PaymentModule`) match CP's modular monolith architecture (ARCH-D06), where each partner-facing business module owns its own `api/external/partner/kafka/*` adapter.
 
 ## 8. Requirement coverage
 

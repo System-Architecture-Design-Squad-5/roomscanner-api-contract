@@ -21,7 +21,7 @@ These rules apply to **every** operation in this contract unless an operation sa
 Frontends never call the partner subsystem. Each frontend talks only to its own backend over that backend's REST API, and the backends talk to each other only through the Kafka topics in this contract.
 
 - PP's own frontend reaches PP's microservices through PP's API Gateway, service discovery and circuit breaker (`BE-U05` to `BE-U08`). Those routes are PP-internal and not part of this contract.
-- CP runs its Kafka producers and consumers in `PartnerIntegrationModule`, which calls the business modules in-process through `IRatingExternalService`, `IMembershipExternalService`, `IEventExternalService` and `IBookingExternalService`.
+- CP runs its Kafka producers and consumers directly inside each of its 6 partner-facing business modules (`SearchModule`, `MembershipModule`, `EventModule`, `RatingModule`, `BookingModule`, `PaymentModule`) under `api/external/partner/kafka/*` (`kafka/request` and `kafka/listen`). Cross-module in-process calls use `IPaymentExternalService`, `IRatingExternalService`, `IBookingExternalService`, and `IMembershipExternalService`.
 - **Images and logos:** `logoUrl`, `thumbnailUrl` and `imageUrls` are public static file URLs hosted by PP (`https://cdn.<squad>.roomscanner.local/...`). CP's frontend loads them directly as images. This is static file hosting, not a partner API: the URLs carry no credentials and return no private data (D-16).
 
 ## 2. Data formats
@@ -119,7 +119,7 @@ There are no `401`, `403` or `429` replies between the subsystems: authenticatio
 
 ### 5.2 Customer Portal frontend error translation (Kafka → `/api/v1/customer/*`)
 
-For `/api/v1/customer/*`, CP's `PartnerIntegrationModule` and global exception handler map the Kafka error payload to the customer-facing format (`roomscanner-customer-portal/docs/server/api_conventions_standards.md` §5):
+For `/api/v1/customer/*`, the calling module's `api/external/partner/kafka/request` adapter and `GlobalExceptionFilter` map the Kafka error payload to the customer-facing format (`roomscanner-customer-portal/docs/server/api_conventions_standards.md` §5):
 
 | Partner error field (Kafka) | CP customer-facing field (`/api/v1/customer/*`) | Mapping rule |
 |---|---|---|
@@ -131,7 +131,7 @@ For `/api/v1/customer/*`, CP's `PartnerIntegrationModule` and global exception h
 
 ## 6. Pagination (lazy loading, PP-SEARCH-M02 / CP-SEARCH-M02)
 
-List operations use **cursor pagination**, so infinite scroll stays stable while new rooms are added.
+List operations use **cursor pagination**, so incremental loading (`Load More` button, CP `DOM-07`) stays stable while new rooms are added.
 
 | Payload field | Type | Default | Notes |
 |---|---|---|---|

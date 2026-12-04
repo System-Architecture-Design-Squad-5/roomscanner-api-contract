@@ -3,7 +3,7 @@
 **Owner:** Customer Portal · **Consumer:** Provider Portal · **Transport:** Kafka `rs.event.favorite.v1` (CP → PP, one-way)
 **SRS:** CP-EVENT-U01, U02, U03 · PP-EVENT-U02 · **Decision:** D-12
 
-Customer Portal (`EventModule` + `PartnerIntegrationModule`) is the authoritative owner of regional tourist events and customer favorites. CP creates **both** `rs.event.favorite.v1` and `rs.event.notification.v1` (`CP-EVENT-U01`).
+Customer Portal (`EventModule`, owning its `event/api/external/partner/kafka/*` adapters and `EventOutbox`) is the authoritative owner of regional tourist events and customer favorites. CP creates **both** `rs.event.favorite.v1` and `rs.event.notification.v1` (`CP-EVENT-U01`).
 
 ---
 
@@ -28,7 +28,7 @@ Customer Portal (`EventModule` + `PartnerIntegrationModule`) is the authoritativ
 - CP sends `FAVORITE_REMOVED` whenever a customer unfavorites an event (`DELETE /api/v1/customer/events/{eventId}/favorite`), **whatever their current membership**, so PP cancels any pending 2-month scheduled notification. An expired member's favorite must still cancel its schedule.
 - CP sends `EVENT_DATES_CHANGED` only when an admin edits `startDate` or `endDate` (`PUT /api/v1/customer/admin/events/{eventId}`). Other metadata edits are not sent (`D-12`).
 - CP sends `EVENT_DELETED` when an admin deletes an event (`DELETE /api/v1/customer/admin/events/{eventId}`) so PP cancels all pending scheduled notifications for that `eventId`.
-- Membership can expire after `FAVORITE_ADDED` was sent. CP's notification consumer therefore re-checks active Premium and the favorite **at display time** (CP-EVENT-U02, PP-06 §Reliability) and drops the notification otherwise.
+- Membership, favorite status, or event publication status can change after `FAVORITE_ADDED` was sent. CP's notification consumer therefore re-checks all three conditions **at consumption time** before persisting or pushing — active Premium, active favorite, and event still `PUBLISHED` (`CP-EVENT-U02`, PP-06 §Reliability) — and discards ineligible notifications (`NOT_PREMIUM`, `NOT_FAVORITED`, `EVENT_UNAVAILABLE`).
 
 ### Example (`FAVORITE_ADDED`)
 

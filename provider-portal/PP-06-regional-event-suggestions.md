@@ -52,7 +52,7 @@ favorites event ──► rs.event.favorite.v1 (CP-created) ──► consume CP
                                                          ├─ within window → publish now
                                                          └─ earlier → persist schedule (event_notification_schedule), publish at window start
                      rs.event.notification.v1 (CP-created) ◄── publish REGIONAL_EVENT_NOTIFICATION (fresh top-2 at publish time)
-CP dedicated consumer ◄─ filters: still favorited AND customer is active Premium → in-app real-time notification
+CP dedicated consumer ◄─ filters at consumption time: still favorited, active Premium, AND event PUBLISHED → persist & push real-time notification
 ```
 
 - **Topic:** `rs.event.notification.v1` (**created by CP**, PP is the only producer), key `customerId`, type `REGIONAL_EVENT_NOTIFICATION`.
@@ -151,7 +151,7 @@ Event start: **12 Apr 2027** → window start **11 Feb 2027** (D-12).
 ### Reliability
 - Schedules are persisted in PP's DB, so they survive restarts. A scheduler runs every minute with a distributed lock. In one database transaction it inserts a due notification into the outbox and marks the schedule `PUBLISHED`; the outbox relay retries Kafka publication until acknowledged. A crash between publication and acknowledgement may cause redelivery with the same `notificationId`.
 - The CP consumer is idempotent on `notificationId`. PP never creates another business notification for a `PUBLISHED` schedule; transport retries retain its identity. Re-favoriting creates a new `favoriteId` and a new schedule.
-- Eligibility (active Premium, still favorited) is checked by **CP at display time** (CP-EVENT-U02). PP does not hold membership data.
+- Eligibility (active Premium, still favorited, **and event still `PUBLISHED`**) is checked by **CP at consumption time** before persisting or pushing (`CP-EVENT-U02`); ineligible notifications are discarded (`NOT_PREMIUM`, `NOT_FAVORITED`, `EVENT_UNAVAILABLE`). PP does not hold membership data.
 - **Handling CP-OP-05 change types (D-12):**
 
 | `changeType` | PP action |
@@ -162,4 +162,4 @@ Event start: **12 Apr 2027** → window start **11 Feb 2027** (D-12).
 | `EVENT_DELETED` | Mark every `SCHEDULED` row for the `eventId` `CANCELLED`; ignore later `FAVORITE_ADDED` for that event |
 
   Messages are keyed by `eventId`, so one partition preserves their order per event; PP is idempotent on `messageId`.
-- **CP Modular Monolith Integration (`PartnerIntegrationModule` → `EventModule`):** CP's dedicated Kafka consumer (`cp-event-notification-consumer`) receives `PP-OP-13` on `rs.event.notification.v1`, invokes `IEventExternalService` (`EventNotificationExternalDto`) to verify active Premium membership and favorite status, persists the notification, pushes it in real time to the customer's browser, and exposes it via `GET /api/v1/customer/notifications/events` and `PATCH /api/v1/customer/notifications/events/{notificationId}/read`.
+- **CP Modular Monolith Integration (`EventModule` → `MembershipModule`):** `EventModule`'s dedicated Kafka consumer (`event/api/external/partner/kafka/listen`, group `cp-event-notification-consumer`) receives `PP-OP-13` on `rs.event.notification.v1`, invokes `MembershipModule` in-process via `IMembershipExternalService` (`CustomerMembershipExternalDto`) to verify active Premium membership alongside active favorite and `PUBLISHED` event status, discards ineligible notifications, persists eligible ones, pushes them in real time to the customer's browser via Socket.IO, and exposes them via `GET /api/v1/customer/notifications/events` and `PATCH /api/v1/customer/notifications/events/{notificationId}/read`.

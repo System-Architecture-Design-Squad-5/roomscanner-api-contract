@@ -3,7 +3,7 @@
 **Owner:** Customer Portal · **Consumer:** Provider Portal · **Transport:** Kafka `rs.membership.request.v1` → `rs.membership.response.v1` (PP produces as `pp-svc`, CP serves as `cp-svc`)
 **SRS:** PP-DISCOUNT-S02 · CP-SUB-S01, S02 · **Decisions:** D-06
 
-Customer Portal is the authoritative owner of customer accounts and \$100/year Premium subscriptions. Within CP's **Modular Monolith**, `PartnerIntegrationModule` calls `MembershipModule` (accounts and Premium subscriptions, CP-SUB-S01/S02) via `IMembershipExternalService` (`CustomerMembershipExternalDto`). Event modules do not own membership data.
+Customer Portal is the authoritative owner of customer accounts (`AuthModule`) and \$100/year Premium subscriptions (`MembershipModule`, CP-SUB-S01/S02). Within CP's **Modular Monolith**, `MembershipModule` serves `CP-OP-02` directly via `membership/api/external/partner/kafka/listen` → `partner/interface` → `MembershipService`. Event modules do not own membership data.
 
 ---
 
@@ -57,13 +57,13 @@ Customer Portal is the authoritative owner of customer accounts and \$100/year P
 }
 ```
 
-### Shard Routing (`CP-LOGIN-U03`, `CP-REG-U03`)
-CP routes customer membership lookups directly to the customer's account shard (`countryOfResidence` shard key via Redis mapping) without scatter-gather scans.
+### Data Storage & Lookup (`CP-SUB-S01`, `CP-SUB-S02`)
+All `MembershipModule` tables (`MembershipPlan`, `PremiumPurchase`, `PremiumPeriod`, `MembershipEmailLog`) reside in CP's non-sharded `core_db` (with account existence indexed in `core_db.account_shard_directory`), so `CP-OP-02` computes `tier`/`status`/`validFrom`/`validUntil` directly from `core_db.premium_period` without scatter-gather scans.
 
 ### Errors (`status=ERROR`, `httpStatus` in brackets)
 - `VALIDATION_ERROR` (400): `customerId` is not a UUID.
 - `RESOURCE_NOT_FOUND` (404): unknown `customerId`.
-- `SERVICE_UNAVAILABLE` (503): shard or Redis routing unavailable. PP resends, then fails closed: no Premium discount is applied without verification (`D-06`).
+- `SERVICE_UNAVAILABLE` (503): `core_db` or database unavailable. PP resends, then fails closed: no Premium discount is applied without verification (`D-06`).
 
 ```json
 {

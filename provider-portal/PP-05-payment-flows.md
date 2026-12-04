@@ -4,12 +4,13 @@
 
 Neither team controls the whole money lifecycle (CP-MONEY-M02(S)): **CP initiates and captures**, and **PP approves, releases and returns**. Gateway keys are per subsystem. Sandbox credentials live in each team's `.env` and are never committed.
 
-> **CP Customer-Facing Endpoint Mapping (`BookingModule`):**
-> 1. `POST /api/v1/customer/bookings/quotes` -> sends `PP-OP-05 CreatePriceQuote` (`quoteId`, `priceBreakdown.total`, `payee`).
-> 2. `POST /api/v1/customer/payments/authorize` -> Step 1 Authorize (Stripe `PaymentIntent.create(capture_method=manual)` / PayPal order creation).
-> 3. `POST /api/v1/customer/payments/capture` -> captures on the squad platform (`CAPTURED_HELD`) or directly for the provider (`CAPTURED`).
-> 4. `POST /api/v1/customer/bookings` -> sends `PP-OP-06 CreateBooking`. For rejected captures, follow [D-14](../common/03-agreed-decisions.md#d-14-booking-rejected-after-payment-was-captured). A timeout is not permission to refund.
-> 5. `POST /api/v1/customer/bookings/{bookingId}/cancel` → sends `PP-OP-09 CancelBookingByCustomer` (triggers PP Step 5 Refund / PayPal Payout).
+> **CP Customer-Facing Endpoint Mapping (`BookingModule` & `PaymentModule`):**
+> 1. `POST /api/v1/customer/bookings/quotes` (`BookingModule`) -> sends `PP-OP-05 CreatePriceQuote` (`quoteId`, `priceBreakdown.total`, `payee`).
+> 2. `POST /api/v1/customer/payments/authorize` (`PaymentModule`) -> Step 1 Authorize (Stripe `PaymentIntent.create(capture_method=manual)`).
+> 3. `POST /api/v1/customer/payments/capture` (`PaymentModule`) -> captures on the squad platform (`CAPTURED_HELD`).
+> 4. `POST /api/v1/customer/payments/webhooks/stripe` (`PaymentModule`) -> receives Stripe gateway webhooks for payer-side payment state reconciliation.
+> 5. `POST /api/v1/customer/bookings` (`BookingModule`) -> sends `PP-OP-06 CreateBooking`. For rejected captures, follow [D-14](../common/03-agreed-decisions.md#d-14-booking-rejected-after-payment-was-captured). A timeout is not permission to refund.
+> 6. `POST /api/v1/customer/bookings/{bookingId}/cancel` (`BookingModule`) → sends `PP-OP-09 CancelBookingByCustomer` (triggers PP Step 5 Refund).
 
 For paid checkout, CP reuses the existing order and gateway payment for the quote. Use separate stable gateway request IDs for creation and capture. If a response is lost, reconcile the original operation before retrying. Do not start a new payment for an unresolved checkout. See [D-14](../common/03-agreed-decisions.md#d-14-booking-rejected-after-payment-was-captured) for a separate capture on the same quote.
 
@@ -18,6 +19,8 @@ The CP endpoints above are CP's own frontend-facing REST API. Every exchange wit
 The Simplex simulated order (no gateway) is not used by this squad and has no Kafka binding.
 
 ## 1. Medium: direct customer-to-provider payment + separate return payout (PayPal Sandbox)
+
+> **Squad 5 CP scope note:** Squad 5 CP exclusively implements **§2 Ultimo `ESCROW` (Stripe Connect Sandbox)** (`TS-03a`, `TS-03b`) and does not initiate `DIRECT` (PayPal) bookings. This section is retained for Medium-tier contract compatibility (`D-07`).
 
 | Step | Actor | Operation | Gateway call | Contract field |
 |---|---|---|---|---|

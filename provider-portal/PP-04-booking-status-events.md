@@ -9,10 +9,10 @@
 
 | Binding | Value |
 |---|---|
-| Kafka | PP produces to `rs.booking.events.v1` (key `bookingId`); CP consumes in group `cp-booking-events` |
+| Kafka | PP produces to `rs.booking.events.v1` (key `bookingId`); CP consumes in two independent groups: `cp-booking-events` (`BookingModule`, for `BOOKING_CONFIRMED`, `BOOKING_CANCELLED`, `BOOKING_COMPLETED`) and `cp-payment-events` (`PaymentModule`, for `ESCROW_RELEASE_UPDATED`, `RETURN_PAYMENT_UPDATED`) |
 | Direction | One-way event: no reply topic, no `replyTo` |
 
-CP turns these events into (a) the **confirmation/cancellation email** (`CP-MONEY-S01`, resolving the recipient email address from `booking.customerId` in CP's account shard) and (b) a **real-time in-app notification**, pushed over CP's own WebSocket to its frontend (`CP-MONEY-M02`).
+CP turns these events into (a) the **confirmation/cancellation email** (`CP-MONEY-S01`, resolving the recipient email address from `booking.customerId` in CP's account shard) and (b) a **real-time in-app notification**, pushed over CP's own Socket.IO channel (`TS-07`) to its frontend (`CP-MONEY-M02`).
 
 ### Event types
 | eventType | Emitted when | Triggered by |
@@ -29,7 +29,7 @@ CP turns these events into (a) the **confirmation/cancellation email** (`CP-MONE
 | eventId | string (UUID) | yes | **CP de-duplicates on this** (delivery is at-least-once) |
 | eventType | string | yes | See above |
 | occurredAt | string | yes | UTC |
-| sequence | integer | yes | Increases per `bookingId`. A lower sequence never replaces the current booking state. |
+| sequence | integer | yes | Increases per `bookingId`. A lower sequence never replaces the current booking state (CP guards with `sequence > last_applied_sequence` and `booking.updatedAt >= pp_updated_at`). |
 | booking | BookingSummary | yes | Full current state, so CP never needs a follow-up call |
 | emailData | object | for `BOOKING_CONFIRMED` / `BOOKING_CANCELLED` | Content for CP's email: `{ bookingCode, providerName, branchName, branchAddress, branchPhone, roomName, checkInDate, checkOutDate, checkInTime, quantity, adults, children, total }` |
 | message | string | no | Short receptionist note shown to the customer, e.g. a rejection reason |
