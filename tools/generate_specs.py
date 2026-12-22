@@ -105,9 +105,9 @@ S["MembershipStatus"] = enum(["ACTIVE", "EXPIRED", "NONE"], "Customer membership
 S["BookingStatus"] = enum(["PENDING_APPROVAL", "CONFIRMED", "CANCELLED", "COMPLETED"],
                           "Authoritative booking status owned by PP. PENDING_APPROVAL has no automatic expiry (PP-BOOK-S02).")
 S["CancelledBy"] = enum(["CUSTOMER", "RECEPTIONIST"], "Actor that cancelled the booking.")
-S["PaymentMode"] = enum(["SIMULATED", "DIRECT", "ESCROW"], "SIMULATED = Simplex (not used by this squad), DIRECT = Medium, ESCROW = the squad's Ultimo flow; DIRECT stays valid for bookings that use it (Decision D-07).")
-S["PaymentGateway"] = enum(["NONE", "PAYPAL_SANDBOX", "STRIPE_SANDBOX"], "Payment gateway used for the booking (Decision D-07).")
-S["PaymentState"] = enum(["SIMULATED_ISSUED", "CAPTURED", "CAPTURED_HELD"], "Payer-side payment state reported by CP in CreateBooking.")
+S["PaymentMode"] = enum(["ESCROW"], "Squad 5 uses Stripe Connect escrow for all bookings (D-07).")
+S["PaymentGateway"] = enum(["STRIPE_SANDBOX"], "Stripe Connect sandbox shared by CP and PP (D-07).")
+S["PaymentState"] = enum(["CAPTURED_HELD"], "CP captured the charge on the platform before requesting the booking.")
 S["ReturnPaymentStatus"] = enum(["NOT_REQUIRED", "PENDING", "SUCCEEDED", "FAILED"],
                                 "Beneficiary-side status of the money returned to the customer (PP-MONEY-M03).")
 S["EscrowReleaseStatus"] = enum(["HELD", "RELEASE_PENDING", "RELEASED", "RELEASE_FAILED", "REFUNDED"], "Escrow state (Ultimo, PP-MONEY-U01).")
@@ -235,23 +235,13 @@ S["PaymentInfo"] = obj({
     "mode": ref("PaymentMode"),
     "gateway": ref("PaymentGateway"),
     "orderId": uuid("CP order ID (payer side)"),
-    "paymentReference": s("Required for DIRECT and ESCROW: PayPal capture ID or Stripe PaymentIntent ID", minLength=1),
-    "chargeReference": s("ESCROW only: Stripe Charge ID", minLength=1),
+    "paymentReference": s("Stripe PaymentIntent ID", minLength=1),
+    "chargeReference": s("Stripe Charge ID", minLength=1),
     "state": ref("PaymentState"),
     "amount": described(ref("Money"), "Must equal the quote's priceBreakdown.total"),
-    "paidAt": dt("Required for DIRECT and ESCROW"),
-}, ["mode", "gateway", "orderId", "state", "amount"], "Payer-side payment information sent by CP with CreateBooking.")
-S["PaymentInfo"]["oneOf"] = [
-    {"properties": {"mode": {"enum": ["SIMULATED"]}, "gateway": {"enum": ["NONE"]},
-                    "state": {"enum": ["SIMULATED_ISSUED"]}},
-     **absent("paymentReference", "chargeReference", "paidAt")},
-    {"properties": {"mode": {"enum": ["DIRECT"]}, "gateway": {"enum": ["PAYPAL_SANDBOX"]},
-                    "state": {"enum": ["CAPTURED"]}},
-     "required": ["paymentReference", "paidAt"], **absent("chargeReference")},
-    {"properties": {"mode": {"enum": ["ESCROW"]}, "gateway": {"enum": ["STRIPE_SANDBOX"]},
-                    "state": {"enum": ["CAPTURED_HELD"]}},
-     "required": ["paymentReference", "chargeReference", "paidAt"]},
-]
+    "paidAt": dt("UTC capture time"),
+}, ["mode", "gateway", "orderId", "paymentReference", "chargeReference", "state", "amount", "paidAt"],
+    "Stripe payment captured by CP before CreateBooking.")
 
 S["TransferReversalStatus"] = enum(["NOT_REQUIRED", "PENDING", "SUCCEEDED", "FAILED"],
     "Recovery of a previously released Stripe transfer; separate from the customer refund outcome.")
@@ -266,23 +256,15 @@ S["BookingPaymentStatus"] = obj({
     "transferReversalReference": s("Stripe TransferReversal ID (trr_...), retained after a successful reversal", minLength=1),
     "transferReversalFailureCause": s("Failure to recover a released transfer; distinct from a refund failure", minLength=1),
     "returnPaymentStatus": ref("ReturnPaymentStatus"),
-    "returnPaymentReference": s("PayPal payout batch ID or Stripe Refund ID. Separate from the original payment.", minLength=1),
+    "returnPaymentReference": s("Stripe Refund ID. Separate from the original payment.", minLength=1),
     "failureCause": s("Gateway failure reason, when available"),
-}, ["mode", "returnPaymentStatus"], "Beneficiary-side payment status of a booking.")
+}, ["mode", "originalPaymentReference", "escrowStatus", "returnPaymentStatus"], "Beneficiary-side payment status of a booking.")
 S["BookingPaymentStatus"]["allOf"] = [
-    {"oneOf": [
-        {"properties": {"mode": {"enum": ["SIMULATED"]}, "returnPaymentStatus": {"enum": ["NOT_REQUIRED"]}},
-         **absent("originalPaymentReference", "escrowStatus", "releaseReference", "returnPaymentReference")},
-        {"properties": {"mode": {"enum": ["DIRECT"]}}, "required": ["originalPaymentReference"],
-         **absent("escrowStatus", "releaseReference")},
-        {"properties": {"mode": {"enum": ["ESCROW"]}}, "required": ["originalPaymentReference", "escrowStatus"]},
-    ]},
     {"oneOf": [
         {"properties": {"returnPaymentStatus": {"enum": ["SUCCEEDED"]}}, "required": ["returnPaymentReference"]},
         {"properties": {"returnPaymentStatus": {"enum": ["NOT_REQUIRED", "PENDING", "FAILED"]}}},
     ]},
     {"oneOf": [
-        absent("escrowStatus"),
         {"properties": {"escrowStatus": {"enum": ["RELEASED"]}}, "required": ["escrowStatus", "releaseReference"]},
         {"properties": {"escrowStatus": {"enum": ["REFUNDED"]}, "returnPaymentStatus": {"enum": ["SUCCEEDED"]}},
          "required": ["escrowStatus"]},
@@ -339,24 +321,16 @@ S["Error"] = obj({
         "details": arr(ref("ErrorDetail")),
         "httpStatus": i("HTTP-style status class (400-599). Required on every Kafka ERROR reply; drives resend decisions and frontend mapping."),
         "refundRequiredByPayer": b("CreateBooking only: CP must refund a payment it already captured (Ultimo ESCROW, Decision D-14)"),
-        "refundIssuedByBeneficiary": b("CreateBooking only, Medium DIRECT: PP has a refund reference for the unbound capture. Read returnPaymentStatus for the outcome (Decision D-14)."),
-        "returnPaymentReference": s("With refundIssuedByBeneficiary=true: the gateway refund ID", pattern=r"\S"),
-        "returnPaymentStatus": ref("ReturnPaymentStatus"),
         "availableQuantity": i("INSUFFICIENT_AVAILABILITY only", minimum=0),
         "requestId": s("messageId of the request attempt this error answers"),
         "timestamp": dt(),
     }, ["code", "message", "requestId", "timestamp"]),
 }, ["error"], "Standard error body (01-conventions.md Section 5).")
-# Only a D-14 terminal rejection can instruct CP to refund or report a PP refund.
+# PP reports cancellation refunds on booking events, never on a rejected CreateBooking.
 S["Error"]["properties"]["error"]["allOf"] = [
+    absent("refundIssuedByBeneficiary", "returnPaymentReference", "returnPaymentStatus"),
     {"anyOf": [
-        obj({"refundIssuedByBeneficiary": {"enum": [False]}}, **absent("returnPaymentReference", "returnPaymentStatus")),
-        obj({"refundRequiredByPayer": {"enum": [False]}, "refundIssuedByBeneficiary": {"enum": [True]},
-             "returnPaymentStatus": {"enum": ["PENDING", "SUCCEEDED", "FAILED"]}},
-            ["refundRequiredByPayer", "refundIssuedByBeneficiary", "returnPaymentReference", "returnPaymentStatus"]),
-    ]},
-    {"anyOf": [
-        obj({"refundRequiredByPayer": {"enum": [False]}, "refundIssuedByBeneficiary": {"enum": [False]}}),
+        obj({"refundRequiredByPayer": {"enum": [False]}}),
         obj({"code": {"enum": ["QUOTE_EXPIRED", "QUOTE_MISMATCH", "MEMBERSHIP_ELIGIBILITY_CHANGED",
                                "INSUFFICIENT_AVAILABILITY", "BOOKING_QUANTITY_EXCEEDS_GUESTS",
                                "OCCUPANCY_EXCEEDED", "PAYMENT_AMOUNT_MISMATCH"]},
@@ -399,7 +373,7 @@ S["QuoteRequest"] = obj({
 
 S["Payee"] = obj({
     "gateway": ref("PaymentGateway"),
-    "payeeAccountId": s("PayPal merchant ID or Stripe connected account ID"),
+    "payeeAccountId": s("Stripe connected account ID", minLength=1),
     "payeeDisplayName": s(),
 }, ["gateway", "payeeAccountId", "payeeDisplayName"], "Payee for the customer's payment (Decision D-07).")
 
@@ -410,11 +384,11 @@ S["Quote"] = obj({
     "quantity": i(minimum=1), "adults": i(minimum=1), "children": i(minimum=0),
     "priceBreakdown": ref("PriceBreakdown"),
     "membershipVerified": b("true when CP-OP-02 confirmed an active Premium membership"),
-    "payee": described(ref("Payee"), "Omitted for SIMULATED"),
+    "payee": ref("Payee"),
     "holdExpiresAt": dt("createdAt + 15 minutes"),
     "createdAt": dt(),
 }, ["quoteId", "roomId", "branchId", "providerId", "checkInDate", "checkOutDate", "quantity", "adults", "children",
-    "priceBreakdown", "membershipVerified", "holdExpiresAt", "createdAt"], "Binding price quote with a 15-minute inventory hold.")
+    "priceBreakdown", "membershipVerified", "payee", "holdExpiresAt", "createdAt"], "Binding price quote with a 15-minute inventory hold.")
 
 S["CreateBookingRequest"] = obj({
     "quoteId": uuid("From CreatePriceQuote"),
@@ -1058,8 +1032,8 @@ _more("BookingResponse", [
     ("quoteOccupancy", _err("CREATE_QUOTE_RESULT", "OCCUPANCY_EXCEEDED", 422, "5 guests exceed the capacity of 2 rooms x 2 guests.")),
     ("quoteMembershipUnavailable", _err("CREATE_QUOTE_RESULT", "MEMBERSHIP_VERIFICATION_UNAVAILABLE", 503, "Premium membership could not be verified. Retry or quote as Standard.")),
     ("eligibilityChanged", _err("CREATE_BOOKING_RESULT", "MEMBERSHIP_ELIGIBILITY_CHANGED", 409, "Premium eligibility changed before booking creation. Request a new quote.", refundRequiredByPayer=True)),
-    ("mediumRefundedByProvider", _err("CREATE_BOOKING_RESULT", "QUOTE_EXPIRED", 409, "The price quote has expired. Your PayPal payment has been refunded by the provider. Request a new quote.",
-                                      refundRequiredByPayer=False, refundIssuedByBeneficiary=True, returnPaymentReference="PAYPAL-REFUND-TEST", returnPaymentStatus="SUCCEEDED")),
+    ("stripeCapturePending", _err("CREATE_BOOKING_RESULT", "SERVICE_UNAVAILABLE", 503, "Stripe capture verification is pending. Retry the same booking without a new charge or refund.",
+                                  refundRequiredByPayer=False)),
     ("quoteMismatch", _err("CREATE_BOOKING_RESULT", "QUOTE_MISMATCH", 409, "The booking dates do not match the quote. Request a new quote.", refundRequiredByPayer=True)),
     ("bookingInsufficient", _err("CREATE_BOOKING_RESULT", "INSUFFICIENT_AVAILABILITY", 409, "The held rooms are no longer available.", refundRequiredByPayer=True)),
     ("paymentBound", _err("CREATE_BOOKING_RESULT", "PAYMENT_ALREADY_BOUND", 409, "The payment is already bound to a booking. Reconcile the CP order; do not refund it automatically.", refundRequiredByPayer=False)),

@@ -19,7 +19,7 @@ CP turns these events into (a) the **confirmation/cancellation email** (`CP-MONE
 |---|---|---|
 | `BOOKING_CONFIRMED` | After receptionist approval and, for escrow, the first transfer attempt | PP frontend |
 | `BOOKING_CANCELLED` | Customer (PP-OP-09) or receptionist cancels | PP-OP-09 / PP frontend |
-| `RETURN_PAYMENT_UPDATED` | The payout (Medium) or refund (Ultimo) changes status: `PENDING -> SUCCEEDED/FAILED` | Payment gateway webhook to PP |
+| `RETURN_PAYMENT_UPDATED` | The Stripe refund changes status: `PENDING -> SUCCEEDED/FAILED` | Payment gateway webhook to PP |
 | `ESCROW_RELEASE_UPDATED` | Escrow release result is known: `RELEASE_PENDING -> RELEASED/RELEASE_FAILED` (Ultimo) | PP records the verified Stripe transfer outcome |
 | `BOOKING_COMPLETED` | A confirmed stay's checkout date has passed (nightly job, 02:00 branch local time) | Scheduler |
 
@@ -34,7 +34,7 @@ CP turns these events into (a) the **confirmation/cancellation email** (`CP-MONE
 | emailData | object | for `BOOKING_CONFIRMED` / `BOOKING_CANCELLED` | Content for CP's email: `{ bookingCode, providerName, branchName, branchAddress, branchPhone, roomName, checkInDate, checkOutDate, checkInTime, quantity, adults, children, total }` |
 | message | string | no | Short receptionist note shown to the customer, e.g. a rejection reason |
 
-For escrow, PP attempts the transfer before publishing `BOOKING_CONFIRMED`. The event reports `RELEASED`, `RELEASE_FAILED`, or `RELEASE_PENDING`. Publish `ESCROW_RELEASE_UPDATED` after the confirmation in booking sequence order. If cancellation wins before confirmation is queued, do not publish a confirmation or a late release update. Report the payment outcome through cancellation and return-payment events. CP sends one confirmation email per confirmation event. See [PP-05](PP-05-payment-flows.md#2-ultimo-escrow-stripe-sandbox-connect-separate-charges-and-transfers).
+For escrow, PP attempts the transfer before publishing `BOOKING_CONFIRMED`. The event reports `RELEASED`, `RELEASE_FAILED`, or `RELEASE_PENDING`. Publish `ESCROW_RELEASE_UPDATED` after the confirmation in booking sequence order. If cancellation wins before confirmation is queued, do not publish a confirmation or a late release update. Report the payment outcome through cancellation and return-payment events. CP sends one confirmation email per confirmation event. See [PP-05](PP-05-payment-flows.md#stripe-connect-escrow).
 
 `RETURN_PAYMENT_UPDATED` also carries transfer reversal changes after cancellation. Keep `releaseReference`, reversal status and reference or failure cause, and return status and reference separate. A successful reversal is not a successful customer refund.
 
@@ -82,7 +82,7 @@ For escrow, PP attempts the transfer before publishing `BOOKING_CONFIRMED`. The 
 
 The [AsyncAPI examples](../specs/asyncapi/roomscanner-kafka.yaml) show `escrowReleased` after this confirmation. `escrowReleaseFailedAlternative` shows a failure in a separate run, not a change from `RELEASED` to `RELEASE_FAILED`.
 
-### Example: cancelled by the receptionist, Medium payout pending, then failed
+### Example: cancelled by the receptionist, Stripe refund pending, then failed
 ```json
 {
   "eventId": "11112222-0000-4000-8000-000000000002",
@@ -94,7 +94,7 @@ The [AsyncAPI examples](../specs/asyncapi/roomscanner-kafka.yaml) show `escrowRe
     "bookingCode": "RS-SG-9KD2M",
     "status": "CANCELLED",
     "cancellation": { "cancelledBy": "RECEPTIONIST", "reason": "Room under maintenance", "cancelledAt": "2026-12-02T02:00:00Z" },
-    "payment": { "mode": "DIRECT", "originalPaymentReference": "PAYPAL-CAPTURE-7XK12345AB", "returnPaymentStatus": "PENDING", "returnPaymentReference": "PAYOUT-BATCH-5UXD2EXAMPLE" }
+    "payment": { "mode": "ESCROW", "originalPaymentReference": "pi_3QAbCdTEST0002", "escrowStatus": "HELD", "returnPaymentStatus": "PENDING", "returnPaymentReference": "re_3QAbCdTEST0002" }
   },
   "message": "We are sorry, the room is under maintenance on your dates."
 }
@@ -109,11 +109,12 @@ The [AsyncAPI examples](../specs/asyncapi/roomscanner-kafka.yaml) show `escrowRe
     "bookingId": "8c9d0e1f-0000-4000-8000-000000000802",
     "status": "CANCELLED",
     "payment": {
-      "mode": "DIRECT",
-      "originalPaymentReference": "PAYPAL-CAPTURE-7XK12345AB",
+      "mode": "ESCROW",
+      "originalPaymentReference": "pi_3QAbCdTEST0002",
+      "escrowStatus": "HELD",
       "returnPaymentStatus": "FAILED",
-      "returnPaymentReference": "PAYOUT-BATCH-5UXD2EXAMPLE",
-      "failureCause": "RECEIVER_UNREGISTERED: the receiver email is not linked to a PayPal sandbox account"
+      "returnPaymentReference": "re_3QAbCdTEST0002",
+      "failureCause": "Stripe reported that the refund failed because the card was lost or stolen."
     }
   }
 }

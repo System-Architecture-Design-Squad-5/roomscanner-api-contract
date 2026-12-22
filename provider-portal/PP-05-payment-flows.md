@@ -1,8 +1,8 @@
 # PP-05: Payment Flows, Payer (CP) and Beneficiary (PP) Responsibilities
 
-**SRS:** PP-MONEY-S01, M01, M02, M03, U01 · CP-MONEY-S01, M01, M02, M03, U01 to U04 · Decisions D-07, D-08, D-13, D-14
+**SRS:** PP-MONEY-S01, M03, U01 · CP-MONEY-S01, M01, M02, M03, U01 to U04 · Decisions D-07, D-08, D-13, D-14
 
-Neither team controls the whole money lifecycle (CP-MONEY-M02(S)): **CP initiates and captures**, and **PP approves, releases and returns**. Gateway keys are per subsystem. Sandbox credentials live in each team's `.env` and are never committed.
+CP and PP use Stripe Connect sandbox exclusively. CP authorizes and captures the charge. PP verifies it, releases the funds on approval and handles cancellation refunds. CP refunds a rejected booking request only on PP’s explicit authorization (D-14). Each team keeps its own credentials outside the repository.
 
 > **CP Customer-Facing Endpoint Mapping (`BookingModule` & `PaymentModule`):**
 > 1. `POST /api/v1/customer/bookings/quotes` (`BookingModule`) -> sends `PP-OP-05 CreatePriceQuote` (`quoteId`, `priceBreakdown.total`, `payee`).
@@ -14,29 +14,9 @@ Neither team controls the whole money lifecycle (CP-MONEY-M02(S)): **CP initiate
 
 For paid checkout, CP reuses the existing order and gateway payment for the quote. Use separate stable gateway request IDs for creation and capture. If a response is lost, reconcile the original operation before retrying. Do not start a new payment for an unresolved checkout. See [D-14](../common/03-agreed-decisions.md#d-14-booking-rejected-after-payment-was-captured) for a separate capture on the same quote.
 
-The CP endpoints above are CP's own frontend-facing REST API. Every exchange with PP in this file travels over Kafka (`rs.booking.*`). Calls to PayPal and Stripe are external gateway APIs, not CP↔PP messages.
+The CP endpoints above are CP's own frontend-facing REST API. Every exchange with PP in this file travels over Kafka (`rs.booking.*`). Each portal calls Stripe separately.
 
-The Simplex simulated order (no gateway) is not used by this squad and has no Kafka binding.
-
-## 1. Medium: direct customer-to-provider payment + separate return payout (PayPal Sandbox)
-
-> **Squad 5 CP scope note:** Squad 5 CP exclusively implements **§2 Ultimo `ESCROW` (Stripe Connect Sandbox)** (`TS-03a`, `TS-03b`) and does not initiate `DIRECT` (PayPal) bookings. This section is retained for Medium-tier contract compatibility (`D-07`).
-
-| Step | Actor | Operation | Gateway call | Contract field |
-|---|---|---|---|---|
-| 1 | CP | PP-OP-05 quote (`paymentMode=DIRECT`) | N/A | `payee.payeeAccountId` = provider's PayPal merchant ID |
-| 2 | CP | Create the order with `payee.merchant_id` = the provider, then the customer approves | PayPal Orders v2 `POST /v2/checkout/orders`, then `.../capture` | N/A |
-| 3 | CP | On **failure**: show the exact PayPal error to the customer and send **no** booking (CP-MONEY-M01) | N/A | N/A |
-| 4 | CP | PP-OP-06 with `state=CAPTURED` | N/A | `paymentReference` = capture ID |
-| 5 | PP | Verify the capture (status `COMPLETED`, amount, payee) | `GET /v2/payments/captures/{id}` | N/A |
-| 5a | PP | After recording a terminal rejection, submit a refund of the unbound capture. This is not a cancellation (D-14). | `POST /v2/payments/captures/{id}/refund` | Once a reference exists: `refundIssuedByBeneficiary=true`, `returnPaymentReference`, `returnPaymentStatus` |
-| 6 | PP | Receptionist approves → `BOOKING_CONFIRMED`. **No second charge.** | none | N/A |
-| 7 | PP | On cancellation → release the rooms, then make a **separate payout** from the provider to the customer's email | PayPal Payouts `POST /v1/payments/payouts` | `returnPaymentReference` = payout batch ID, `returnPaymentStatus=PENDING` |
-| 8 | PP | Payout webhook `PAYMENT.PAYOUTS-ITEM.SUCCEEDED/FAILED` → `RETURN_PAYMENT_UPDATED` | N/A | `failureCause` when failed (PP-MONEY-M03) |
-
-For a **cancelled booking**, the original capture is **never** refunded through the refund API at Medium (PP-MONEY-M02, D-13); the return is the separate payout in step 7. Both references are preserved. Step 5a is the only Medium refund, and it applies only when no booking was ever created.
-
-## 2. Ultimo: escrow (Stripe Sandbox, Connect "separate charges and transfers")
+## Stripe Connect escrow
 
 The five escrow operations required by PP-MONEY-U01 / CP-MONEY-U04:
 
@@ -69,7 +49,7 @@ If the existing records and gateway cannot establish the outcome and a safe retr
 
 This sandbox design uses [Stripe separate charges and transfers](https://docs.stripe.com/connect/separate-charges-and-transfers): platform charges and connected-account transfers are separate objects, and refunding a charge does not itself recover the associated transfer. The contract therefore records both the transfer recovery and the customer refund.
 
-## 3. Who displays what
+## Who displays what
 
 | Outcome | CP shows the customer | PP shows the receptionist |
 |---|---|---|
@@ -77,4 +57,4 @@ This sandbox design uses [Stripe separate charges and transfers](https://docs.st
 | `PENDING_APPROVAL` | "Paid, awaiting provider confirmation" (clearly distinct from final) | "New request", **newest pending first** (PP-ROOM-M02) |
 | `CONFIRMED` | "Confirmed" + one confirmation email. Release updates do not resend the email. | "Confirmed". For escrow, show release pending, released, or release failed separately. |
 | `CONFIRMED` + `RELEASE_PENDING` or `RELEASE_FAILED` | Booking stays confirmed. Do not show a completed transfer or a refund. No action is required from the customer. | Show the actual transfer status and the gateway failure cause when available. |
-| `CANCELLED` + `returnPaymentStatus` | "Cancelled, refund pending / refunded / refund failed: <cause>" | Same, plus the payout/refund reference |
+| `CANCELLED` + `returnPaymentStatus` | "Cancelled, refund pending / refunded / refund failed: <cause>" | Same, plus the Stripe refund reference |

@@ -132,6 +132,7 @@ class ContractValidation(unittest.TestCase):
             del data["payload"]["payment"][field]
             self.assert_invalid("BookingRequest", data)
         for field, value in [("gateway", "NONE"), ("state", "SIMULATED_ISSUED"),
+                             ("gateway", "PAYPAL_SANDBOX"), ("mode", "DIRECT"), ("state", "CAPTURED"),
                              ("paymentReference", ""), ("chargeReference", "")]:
             data = example("BookingRequest")
             data["payload"]["payment"][field] = value
@@ -145,7 +146,29 @@ class ContractValidation(unittest.TestCase):
             previous = data["payload"]["payment"]
             data["payload"]["payment"] = {"mode": mode, "gateway": gateway, "state": state,
                                            "orderId": previous["orderId"], "amount": previous["amount"], **references}
-            self.assert_valid("BookingRequest", data)
+            self.assert_invalid("BookingRequest", data)
+
+    def test_only_stripe_escrow_quotes_and_booking_statuses(self):
+        schemas = ASYNC["components"]["schemas"]
+        request = validator(ASYNC, schemas["QuoteRequest"])
+        quote = validator(ASYNC, schemas["Quote"])
+        status = validator(ASYNC, schemas["BookingPaymentStatus"])
+        req = next(ex["payload"]["payload"] for ex in MESSAGES["BookingRequest"]["examples"]
+                   if ex["name"] == "createQuote")
+        reply = next(ex["payload"]["payload"] for ex in MESSAGES["BookingResponse"]["examples"]
+                     if ex["name"] == "createQuoteResult")
+        payment = example("BookingResponse")["payload"]["payment"]
+        self.assertTrue(request.is_valid(req))
+        self.assertTrue(quote.is_valid(reply))
+        self.assertTrue(status.is_valid(payment))
+        for mode, gateway in [("DIRECT", "PAYPAL_SANDBOX"), ("SIMULATED", "NONE")]:
+            self.assertFalse(request.is_valid(dict(req, paymentMode=mode)))
+            self.assertFalse(quote.is_valid(dict(reply, payee=dict(reply["payee"], gateway=gateway))))
+            self.assertFalse(status.is_valid(dict(payment, mode=mode)))
+        self.assertFalse(quote.is_valid({k: v for k, v in reply.items() if k != "payee"}))
+        self.assertFalse(quote.is_valid(dict(reply, payee=dict(reply["payee"], payeeAccountId=""))))
+        for field in ("originalPaymentReference", "escrowStatus"):
+            self.assertFalse(status.is_valid({k: v for k, v in payment.items() if k != field}))
 
     def test_favorite_event_fields_and_discriminators(self):
         for field in ["customerId", "favoriteId", "favoritedAt"]:
@@ -168,24 +191,18 @@ class ContractValidation(unittest.TestCase):
         data["payload"]["changeType"] = "EVENT_DATES_CHANGED"
         self.assert_invalid("EventFavoriteChanged", data)
 
-    def test_medium_beneficiary_refund_is_exclusive_and_referenced(self):
+    def test_rejected_booking_only_authorizes_payer_refund(self):
         check = validator(ASYNC, ASYNC["components"]["schemas"]["Error"])
-        base = {"code": "QUOTE_EXPIRED", "message": "m", "requestId": "r", "timestamp": "2026-12-01T03:00:01Z"}
-        ok = dict(base, refundRequiredByPayer=False, refundIssuedByBeneficiary=True,
-                  returnPaymentReference="PAYPAL-REFUND-TEST", returnPaymentStatus="SUCCEEDED")
+        base = example("BookingResponse", 1)["payload"]["error"]
+        self.assertTrue(base["refundRequiredByPayer"])
+        self.assertTrue(check.is_valid({"error": base}))
         for status in ("PENDING", "SUCCEEDED", "FAILED"):
-            with self.subTest(status=status):
-                self.assertTrue(check.is_valid({"error": dict(ok, returnPaymentStatus=status)}))
-        self.assertTrue(check.is_valid({"error": dict(base, refundRequiredByPayer=True)}))
-        for invalid in (
-            dict(ok, refundRequiredByPayer=True),
-            dict(ok, refundIssuedByBeneficiary=False),
-            dict(ok, returnPaymentReference=""),
-            dict(ok, returnPaymentReference=" "),
-            dict(ok, returnPaymentStatus="NOT_REQUIRED"),
-            {k: v for k, v in ok.items() if k != "returnPaymentReference"},
-        ):
-            self.assertFalse(check.is_valid({"error": invalid}), invalid)
+            old = dict(base, refundRequiredByPayer=False, refundIssuedByBeneficiary=True,
+                       returnPaymentReference="re_test", returnPaymentStatus=status)
+            self.assertFalse(check.is_valid({"error": old}))
+        for field in ({"refundIssuedByBeneficiary": True}, {"returnPaymentReference": "re_test"},
+                      {"returnPaymentStatus": "SUCCEEDED"}):
+            self.assertFalse(check.is_valid({"error": dict(base, **field)}))
 
     def test_refund_flags_are_not_allowed_on_conflicts_or_uncertain_outcomes(self):
         check = validator(ASYNC, ASYNC["components"]["schemas"]["Error"])

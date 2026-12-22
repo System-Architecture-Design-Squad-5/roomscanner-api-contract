@@ -4,7 +4,7 @@
 
 | Document control | |
 |---|---|
-| Status | **Agreed and signed off** by the Provider Portal and Customer Portal teams (Section 7) |
+| Status | Stripe-only payment revision pending CP and PP review (Section 7) |
 | Squad | `5` |
 | Sub-region and countries | Southeast Asia; Vietnam (`VN`) and Singapore (`SG`). "Country" is where the accommodation is located (lecturer answer, 23 Nov 2026). |
 | Provider Portal team | `Team 9` |
@@ -145,16 +145,16 @@ Track this contract as a **separate task** in the *Documentation* column (Common
 - [x] All PP-provided operations documented with Kafka topics, description, typed fields and example JSON
 - [x] All CP-provided operations required by PP listed and confirmed by CP
 - [x] AsyncAPI file regenerated and validated
-- [x] Agreed decisions signed off by both teams (`common/03-agreed-decisions.md`)
-- [x] Reviewed by at least one CP member and one PP member; feedback addressed and recorded in the PR
+- [ ] Updated payment decisions signed off by both teams (`common/03-agreed-decisions.md`)
+- [ ] Stripe-only revision reviewed by at least one CP member and one PP member; feedback addressed and recorded in the PR
 
 ## 7. Sign-off
 
-The Provider Portal and Customer Portal teams have reviewed and signed off this contract, including every decision in the [decisions log](common/03-agreed-decisions.md). The cross-squad [PMS contract](pms/PMS-cross-ecosystem.md) is a separate agreement, also signed off by both squads.
+Both portals use Stripe Connect sandbox exclusively. The updated [payment decisions](common/03-agreed-decisions.md) remove the previous compatibility modes and beneficiary refund fields on rejected bookings. The existing Stripe messages keep their field names. Before rollout, both leads must approve the breaking change and coordinate the new booking topics under Section 5. The cross-squad [PMS contract](pms/PMS-cross-ecosystem.md) is a separate agreement, also signed off by both squads.
 
-**Points both teams confirmed by signing:**
+**Integration rules for review**
 1. **Integration level.** Every CP↔PP request, response and event uses the **Kafka bindings** in the operation index, regardless of backend architecture. There is no partner REST API ([D-01](common/03-agreed-decisions.md#d-01-target-integration-level-and-transports)).
-2. **Payment compensation (D-14).** At Medium (`DIRECT`) PP refunds a terminally rejected, unbound capture; at Ultimo (`ESCROW`) CP refunds its own platform charge.
+2. **Stripe refunds (D-13, D-14).** CP refunds a rejected capture only when PP returns `refundRequiredByPayer=true`. PP handles refunds for cancelled bookings.
 3. **CP module names** used in this contract (`MembershipModule`, `EventModule`, `RatingModule`, `BookingModule`, `SearchModule`, `PaymentModule`) match CP's modular monolith architecture (ARCH-D06), where each partner-facing business module owns its own `api/external/partner/kafka/*` adapter.
 
 ## 8. Requirement coverage

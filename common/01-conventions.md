@@ -83,9 +83,6 @@ Every Kafka response whose `status` is `ERROR` carries this payload:
 | error.message | string | Human-readable message, safe to show to end users |
 | error.details | object[] | Optional. Field-level problems: `{ "field": string, "issue": string }` |
 | error.refundRequiredByPayer | boolean | PP-OP-06 only: `true` when CP must refund a payment it already captured (Ultimo `ESCROW`, D-14) |
-| error.refundIssuedByBeneficiary | boolean | PP-OP-06 only, Medium `DIRECT`: `true` once PP has a refund reference for the unbound capture. Read `returnPaymentStatus` for the outcome (D-14). |
-| error.returnPaymentReference | string | With `refundIssuedByBeneficiary=true`: the PayPal refund ID |
-| error.returnPaymentStatus | ReturnPaymentStatus | With `refundIssuedByBeneficiary=true`: `PENDING`, `SUCCEEDED` or `FAILED` |
 | error.availableQuantity | integer | `INSUFFICIENT_AVAILABILITY` only |
 | error.requestId | string | `messageId` of the request attempt this error answers |
 | error.timestamp | string | UTC timestamp |

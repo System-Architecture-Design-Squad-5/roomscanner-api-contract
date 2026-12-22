@@ -2271,7 +2271,7 @@ components:
               refundRequiredByPayer: true
               requestId: e1a2b3c4-0000-4000-8000-000000000003
               timestamp: '2026-12-01T03:02:12Z'
-      - name: mediumRefundedByProvider
+      - name: stripeCapturePending
         payload:
           messageId: 6b0e2a71-0000-4000-8000-00000000b11c
           correlationId: a3f1b2c4-5d6e-4f70-8192-a3b4c5d6e7f8
@@ -2284,13 +2284,10 @@ components:
           causationId: e1a2b3c4-0000-4000-8000-000000000003
           payload:
             error:
-              code: QUOTE_EXPIRED
-              httpStatus: 409
-              message: The price quote has expired. Your PayPal payment has been refunded by the provider. Request a new quote.
+              code: SERVICE_UNAVAILABLE
+              httpStatus: 503
+              message: Stripe capture verification is pending. Retry the same booking without a new charge or refund.
               refundRequiredByPayer: false
-              refundIssuedByBeneficiary: true
-              returnPaymentReference: PAYPAL-REFUND-TEST
-              returnPaymentStatus: SUCCEEDED
               requestId: e1a2b3c4-0000-4000-8000-000000000003
               timestamp: '2026-12-01T03:02:12Z'
       - name: quoteMismatch
@@ -4179,25 +4176,18 @@ components:
     PaymentMode:
       type: string
       enum:
-      - SIMULATED
-      - DIRECT
       - ESCROW
-      description: SIMULATED = Simplex (not used by this squad), DIRECT = Medium, ESCROW = the squad's Ultimo flow; DIRECT
-        stays valid for bookings that use it (Decision D-07).
+      description: Squad 5 uses Stripe Connect escrow for all bookings (D-07).
     PaymentGateway:
       type: string
       enum:
-      - NONE
-      - PAYPAL_SANDBOX
       - STRIPE_SANDBOX
-      description: Payment gateway used for the booking (Decision D-07).
+      description: Stripe Connect sandbox shared by CP and PP (D-07).
     PaymentState:
       type: string
       enum:
-      - SIMULATED_ISSUED
-      - CAPTURED
       - CAPTURED_HELD
-      description: Payer-side payment state reported by CP in CreateBooking.
+      description: CP captured the charge on the platform before requesting the booking.
     ReturnPaymentStatus:
       type: string
       enum:
@@ -4645,7 +4635,7 @@ components:
         - validUntil
     PaymentInfo:
       type: object
-      description: Payer-side payment information sent by CP with CreateBooking.
+      description: Stripe payment captured by CP before CreateBooking.
       properties:
         mode:
           $ref: '#/components/schemas/PaymentMode'
@@ -4658,11 +4648,11 @@ components:
           pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$
         paymentReference:
           type: string
-          description: 'Required for DIRECT and ESCROW: PayPal capture ID or Stripe PaymentIntent ID'
+          description: Stripe PaymentIntent ID
           minLength: 1
         chargeReference:
           type: string
-          description: 'ESCROW only: Stripe Charge ID'
+          description: Stripe Charge ID
           minLength: 1
         state:
           $ref: '#/components/schemas/PaymentState'
@@ -4672,65 +4662,18 @@ components:
           description: Must equal the quote's priceBreakdown.total
         paidAt:
           type: string
-          description: Required for DIRECT and ESCROW
+          description: UTC capture time
           format: date-time
           pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$
       required:
       - mode
       - gateway
       - orderId
+      - paymentReference
+      - chargeReference
       - state
       - amount
-      oneOf:
-      - properties:
-          mode:
-            enum:
-            - SIMULATED
-          gateway:
-            enum:
-            - NONE
-          state:
-            enum:
-            - SIMULATED_ISSUED
-        not:
-          anyOf:
-          - required:
-            - paymentReference
-          - required:
-            - chargeReference
-          - required:
-            - paidAt
-      - properties:
-          mode:
-            enum:
-            - DIRECT
-          gateway:
-            enum:
-            - PAYPAL_SANDBOX
-          state:
-            enum:
-            - CAPTURED
-        required:
-        - paymentReference
-        - paidAt
-        not:
-          anyOf:
-          - required:
-            - chargeReference
-      - properties:
-          mode:
-            enum:
-            - ESCROW
-          gateway:
-            enum:
-            - STRIPE_SANDBOX
-          state:
-            enum:
-            - CAPTURED_HELD
-        required:
-        - paymentReference
-        - chargeReference
-        - paidAt
+      - paidAt
     TransferReversalStatus:
       type: string
       enum:
@@ -4774,52 +4717,17 @@ components:
           $ref: '#/components/schemas/ReturnPaymentStatus'
         returnPaymentReference:
           type: string
-          description: PayPal payout batch ID or Stripe Refund ID. Separate from the original payment.
+          description: Stripe Refund ID. Separate from the original payment.
           minLength: 1
         failureCause:
           type: string
           description: Gateway failure reason, when available
       required:
       - mode
+      - originalPaymentReference
+      - escrowStatus
       - returnPaymentStatus
       allOf:
-      - oneOf:
-        - properties:
-            mode:
-              enum:
-              - SIMULATED
-            returnPaymentStatus:
-              enum:
-              - NOT_REQUIRED
-          not:
-            anyOf:
-            - required:
-              - originalPaymentReference
-            - required:
-              - escrowStatus
-            - required:
-              - releaseReference
-            - required:
-              - returnPaymentReference
-        - properties:
-            mode:
-              enum:
-              - DIRECT
-          required:
-          - originalPaymentReference
-          not:
-            anyOf:
-            - required:
-              - escrowStatus
-            - required:
-              - releaseReference
-        - properties:
-            mode:
-              enum:
-              - ESCROW
-          required:
-          - originalPaymentReference
-          - escrowStatus
       - oneOf:
         - properties:
             returnPaymentStatus:
@@ -4834,10 +4742,6 @@ components:
               - PENDING
               - FAILED
       - oneOf:
-        - not:
-            anyOf:
-            - required:
-              - escrowStatus
         - properties:
             escrowStatus:
               enum:
@@ -5089,16 +4993,6 @@ components:
             refundRequiredByPayer:
               type: boolean
               description: 'CreateBooking only: CP must refund a payment it already captured (Ultimo ESCROW, Decision D-14)'
-            refundIssuedByBeneficiary:
-              type: boolean
-              description: 'CreateBooking only, Medium DIRECT: PP has a refund reference for the unbound capture. Read returnPaymentStatus
-                for the outcome (Decision D-14).'
-            returnPaymentReference:
-              type: string
-              description: 'With refundIssuedByBeneficiary=true: the gateway refund ID'
-              pattern: \S
-            returnPaymentStatus:
-              $ref: '#/components/schemas/ReturnPaymentStatus'
             availableQuantity:
               type: integer
               description: INSUFFICIENT_AVAILABILITY only
@@ -5116,43 +5010,18 @@ components:
           - requestId
           - timestamp
           allOf:
-          - anyOf:
-            - type: object
-              properties:
-                refundIssuedByBeneficiary:
-                  enum:
-                  - false
-              not:
-                anyOf:
-                - required:
-                  - returnPaymentReference
-                - required:
-                  - returnPaymentStatus
-            - type: object
-              properties:
-                refundRequiredByPayer:
-                  enum:
-                  - false
-                refundIssuedByBeneficiary:
-                  enum:
-                  - true
-                returnPaymentStatus:
-                  enum:
-                  - PENDING
-                  - SUCCEEDED
-                  - FAILED
-              required:
-              - refundRequiredByPayer
-              - refundIssuedByBeneficiary
-              - returnPaymentReference
-              - returnPaymentStatus
+          - not:
+              anyOf:
+              - required:
+                - refundIssuedByBeneficiary
+              - required:
+                - returnPaymentReference
+              - required:
+                - returnPaymentStatus
           - anyOf:
             - type: object
               properties:
                 refundRequiredByPayer:
-                  enum:
-                  - false
-                refundIssuedByBeneficiary:
                   enum:
                   - false
             - type: object
@@ -5318,7 +5187,8 @@ components:
           $ref: '#/components/schemas/PaymentGateway'
         payeeAccountId:
           type: string
-          description: PayPal merchant ID or Stripe connected account ID
+          description: Stripe connected account ID
+          minLength: 1
         payeeDisplayName:
           type: string
       required:
@@ -5366,9 +5236,7 @@ components:
           type: boolean
           description: true when CP-OP-02 confirmed an active Premium membership
         payee:
-          allOf:
-          - $ref: '#/components/schemas/Payee'
-          description: Omitted for SIMULATED
+          $ref: '#/components/schemas/Payee'
         holdExpiresAt:
           type: string
           description: createdAt + 15 minutes
@@ -5390,6 +5258,7 @@ components:
       - children
       - priceBreakdown
       - membershipVerified
+      - payee
       - holdExpiresAt
       - createdAt
     CreateBookingRequest:

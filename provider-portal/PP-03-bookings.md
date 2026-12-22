@@ -40,7 +40,7 @@
 | quantity | integer | yes | S | ≥ 1, equals the quote |
 | adults | integer | yes | S | ≥ 1 |
 | children | integer | yes | S | ≥ 0. `quantity ≤ adults + children` |
-| payment | PaymentInfo | yes | S | Simplex `SIMULATED` · Medium `DIRECT` + `CAPTURED` · Ultimo `ESCROW` + `CAPTURED_HELD` |
+| payment | PaymentInfo | yes | S | `ESCROW` with `STRIPE_SANDBOX` and `CAPTURED_HELD` |
 | specialRequest | string | no | S | ≤ 500 characters, shown to the receptionist |
 
 ### PP validation order
@@ -49,12 +49,12 @@
 3. Look up the durable idempotency record by authenticated partner, `CREATE_BOOKING` and the envelope `idempotencyKey`. Do this **before** checking quote expiry. Same key and normalized body: replay the recorded result. Different body: `409 IDEMPOTENCY_CONFLICT`. In flight or uncertain: retryable `503 SERVICE_UNAVAILABLE` with `refundRequiredByPayer=false`.
 4. Check the quote and its payment bindings before validating expiry. If the quote, order and payment match and the normalized request hash matches the original `IdempotencyRecord` for this partner and operation, replay the committed booking or recorded rejection even if the key changed. If the original request is still in flight, return retryable `503` without authorizing a refund. If the input differs, return `409 QUOTE_ALREADY_CONSUMED`, `ORDER_ALREADY_BOUND` or `PAYMENT_ALREADY_BOUND`. Workflow archiving does not clear these bindings.
 5. Validate `quantity ≤ adults + children`, occupancy, and the quote's customer, room, dates, quantity, adult/child counts and payment mode. The quote must be active, unconsumed and owned by `customer.customerId`. Failure → `422 BOOKING_QUANTITY_EXCEEDS_GUESTS`, `422 OCCUPANCY_EXCEEDED`, `409 QUOTE_EXPIRED` or `409 QUOTE_MISMATCH`.
-6. If the quote applied a Premium discount, send CP-OP-02 (`GET_MEMBERSHIP`) again and require active Premium at booking creation (D-06). Membership expiry/change → `409 MEMBERSHIP_ELIGIBILITY_CHANGED`; an unavailable membership service → retryable `503 MEMBERSHIP_VERIFICATION_UNAVAILABLE`. Never silently remove the discount or charge a supplement after capture. Terminal loss of eligibility requires a new quote, and compensation (by CP or, at Medium, by PP) only after rejection is durable (D-14).
-7. Require `payment.amount` (amount **and currency**) to equal the quote total. At Medium/Ultimo, verify the payment directly with the configured gateway. Bind gateway metadata to `quoteId`, `customerId` and CP `orderId`; verify captured amount/currency and that the payment has not been refunded or bound elsewhere. For DIRECT, verify the provider merchant as payee. For ESCROW, verify the shared squad platform owns the PaymentIntent, `chargeReference` is that intent's captured charge, and the intended connected provider matches the quote (PP-05). Failure → `422 PAYMENT_AMOUNT_MISMATCH`, `PAYMENT_REFERENCE_MISMATCH` or `PAYMENT_NOT_CAPTURED`. Never trust the submitted state alone.
+6. If the quote applied a Premium discount, send CP-OP-02 (`GET_MEMBERSHIP`) again and require active Premium at booking creation (D-06). Membership expiry/change → `409 MEMBERSHIP_ELIGIBILITY_CHANGED`; an unavailable membership service → retryable `503 MEMBERSHIP_VERIFICATION_UNAVAILABLE`. Never silently remove the discount or charge a supplement after capture. If eligibility has ended, request a new quote. CP refunds only after PP records and authorizes compensation (D-14).
+7. Require `payment.amount` to match the quote total and currency. Verify the PaymentIntent and its captured `chargeReference` with Stripe. Check platform ownership, the connected provider in the quote, and the `quoteId`, `customerId` and CP `orderId` metadata. Confirm the captured amount and currency and reject an already refunded or bound charge. Failure → `422 PAYMENT_AMOUNT_MISMATCH`, `PAYMENT_REFERENCE_MISMATCH` or `PAYMENT_NOT_CAPTURED` (PP-05).
 8. In the booking service's database, lock the quote and inventory rows. Recheck the bindings (step 4), expiry and capacity before converting the hold to a reservation. In that same transaction, consume the quote and save the `PENDING_APPROVAL` booking, discount snapshot, CP order and payment bindings, and idempotency outcome. If a unique-key conflict occurs, look up the winning record and apply step 4 instead of creating a second booking. Do not write to another service's tables in this transaction. If the hold or capacity is gone, return `409 INSUFFICIENT_AVAILABILITY`.
 9. Return the committed booking; creation is acknowledged by the `CREATE_BOOKING_RESULT` reply. Subsequent lifecycle transitions use the transactional outbox. Booking-service replicas use the same authoritative booking data and uniqueness constraints.
 
-**If booking creation fails after capture:** PP must verify that the payment and order are unbound and record a durable rejection before either team returns the money. [D-14](../common/03-agreed-decisions.md#d-14-booking-rejected-after-payment-was-captured) defines which team acts and how PP records the quote, order and payment so none can be reused. A schema error, timeout, in-flight result or duplicate binding is not enough to authorize a refund. Retry an uncertain write with the original key or [look up the CP order](#pp-op-08-listcustomerbookings).
+**If booking creation fails after capture:** PP must verify that the payment and order are unbound and record a durable rejection before CP refunds the charge. [D-14](../common/03-agreed-decisions.md#d-14-booking-rejected-after-payment-was-captured) defines which team acts and how PP records the quote, order and payment so none can be reused. A schema error, timeout, in-flight result or duplicate binding is not enough to authorize a refund. Retry an uncertain write with the original key or [look up the CP order](#pp-op-08-listcustomerbookings).
 
 Only unused quote holds expire. `PENDING_APPROVAL` bookings do not expire automatically (`PP-BOOK-S02`).
 
@@ -172,13 +172,8 @@ On a paid rejection, lock the quote and record the [D-14 outcome](../common/03-a
 }
 ```
 
-### Variants by payment mode
-`SIMULATED` (Simplex) is not used by this squad; it remains in the `PaymentMode` enum only for schema compatibility. Squad 5 CP submits bookings exclusively in Ultimo `ESCROW` (`STRIPE_SANDBOX`) mode (`TS-03a`, `TS-03b`); `DIRECT` (`PAYPAL_SANDBOX`) remains valid in the contract schema for Medium-tier compatibility.
-
-| Level | `payment` sent by CP | What PP does |
-|---|---|---|
-| Medium *(schema compatibility; not initiated by Squad 5 CP)* | `{ "mode": "DIRECT", "gateway": "PAYPAL_SANDBOX", "orderId": "o-…", "paymentReference": "<PayPal capture ID>", "state": "CAPTURED", ... }` | Verifies the capture landed in the provider's merchant account, then reserves. Approval makes no second charge. If the booking is terminally rejected, PP refunds the unbound capture itself (D-14). |
-| Ultimo *(Squad 5 CP active flow)* | as in the example | Verifies the capture is held in the platform balance. On approval it releases the funds; on cancellation it refunds them (PP-05). |
+### Stripe escrow
+CP submits the captured Stripe payment shown above (`TS-03a`, `TS-03b`). PP checks that the platform holds the funds, then reserves the rooms. Approval releases the funds to the provider without a second charge. PP handles cancellations as described in [PP-05](PP-05-payment-flows.md).
 
 ### Errors (`status=ERROR`)
 | httpStatus | Code | What to do |
@@ -194,7 +189,7 @@ On a paid rejection, lock the quote and record the [D-14 outcome](../common/03-a
 | 503 | `SERVICE_UNAVAILABLE` / `MEMBERSHIP_VERIFICATION_UNAVAILABLE` | `refundRequiredByPayer=false`. Resend with the same `idempotencyKey`; the booking may already exist. |
 | (no reply) | Timeout | Not a rejection. Resend per `04-kafka.md` §4, then reconcile with PP-OP-08 (`orderId`). Never refund on a timeout. |
 
-CP refunds only when PP returns `refundRequiredByPayer=true` for escrow. For direct payments, PP handles the return of an unbound capture and reports its outcome using the [D-14 fields](../common/03-agreed-decisions.md#d-14-booking-rejected-after-payment-was-captured).
+CP refunds a rejected payment only when PP returns `refundRequiredByPayer=true` under [D-14](../common/03-agreed-decisions.md#d-14-booking-rejected-after-payment-was-captured).
 
 ---
 

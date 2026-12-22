@@ -1,6 +1,6 @@
 # 03: Agreed Decisions and Business Rules
 
-The SRS documents leave several details to the teams ("teams document fields, access scope, criteria, limits, aggregation rules and failure behaviour in their design and agreed API contract", Common Req. §1). Some SRS statements also conflict with each other. This file records each decision and its rationale. **Every decision is agreed and signed off by both teams** (`README.md`, Section 7). Where an SRS statement is ambiguous or conflicting, the decision states the squad's interpretation and why.
+The SRS documents leave several details to the teams ("teams document fields, access scope, criteria, limits, aggregation rules and failure behaviour in their design and agreed API contract", Common Req. §1). Some SRS statements also conflict with each other. This file records each decision and its rationale. The Stripe-only revisions to D-07, D-13 and D-14 await review by both teams (`README.md`, Section 7). Where an SRS statement is ambiguous or conflicting, the decision states the squad's interpretation and why.
 
 | ID | Topic | Status |
 |---|---|---|
@@ -10,14 +10,14 @@ The SRS documents leave several details to the teams ("teams document fields, ac
 | D-04 | Search result unit and category vs room type | Agreed |
 | D-05 | Availability calculation | Agreed |
 | D-06 | Premium discount calculation, eligibility and policy changes | Agreed |
-| D-07 | Payment gateways per level | Agreed |
+| D-07 | Stripe Connect escrow | Pending review |
 | D-08 | Cancellation rules | Agreed |
 | D-09 | Mapping booking status to CP's three booking groups | Agreed |
 | D-10 | Review eligibility | Agreed |
 | D-11 | Rating statistics: denominators and PP caching | Agreed |
 | D-12 | Event suggestions: ranking and the two-month rule | Agreed |
-| D-13 | Medium "refund" wording vs separate payout | Agreed |
-| D-14 | Booking rejected after payment was captured | Agreed |
+| D-13 | Cancellation refunds | Pending review |
+| D-14 | Booking rejected after payment was captured | Pending review |
 | D-15 | Time zones | Agreed |
 | D-16 | Data minimisation | Agreed |
 | D-17 | SRS errata noted by the squad | Agreed |
@@ -66,15 +66,12 @@ The SRS documents leave several details to the teams ("teams document fields, ac
 - If Premium eligibility ends between quote and creation, PP returns `MEMBERSHIP_ELIGIBILITY_CHANGED`; it must not increase an already-captured price. The unbound request is durably rejected before CP returns the captured payment and asks for a new quote. Dependency unavailability remains retryable and does not authorize compensation (PP-03).
 - **Policy change or cancellation:** This affects **new quotes only**. Existing bookings keep their `AppliedDiscount` snapshot, and open quotes keep their price until they expire. No per-booking discount program is created.
 
-### D-07 Payment gateways per level
-| Level | Gateway | Payer (CP) | Beneficiary (PP) |
-|---|---|---|---|
-| Medium | **PayPal Sandbox** | Orders API: capture to the **provider's PayPal sandbox merchant account** (direct customer-to-provider payment) | On cancellation, a **Payouts API** transfer from the provider account to the customer's PayPal email. This is a separate payment with its own reference (PP-MONEY-M02). |
-| Ultimo | **Stripe Sandbox with Connect** (separate charges and transfers) | PaymentIntent with `capture_method=manual` → **authorize**, then **capture** into the platform balance (held) | On approval: **release** via a Transfer to the provider's connected account (`source_transaction` = charge). The provider's connected account then makes a **Payout** to bank. On cancellation: **refund** the charge. |
-- **Escrow scope:** PP §2.6.3 says Ultimo requires escrow, while `PP-MONEY-U01` calls it optional for the bookings that use it. `ESCROW` (Stripe Connect Sandbox) is the Ultimo flow implemented and used exclusively by Squad 5 CP (`TS-03a`, `TS-03b`). `DIRECT` (PayPal Sandbox) stays valid in the contract schema for Medium-tier compatibility, though CP does not initiate `DIRECT` bookings. `PaymentInfo.mode` identifies the flow for each booking.
+### D-07 Stripe Connect escrow
+- **Decision:** CP and PP use Stripe Connect sandbox exclusively (`TS-03a`, `TS-03b`). Every quote and booking uses `ESCROW`. The contract accepts only `STRIPE_SANDBOX` and requires a `CAPTURED_HELD` payment on booking creation.
+- **Payment flow:** CP authorizes and captures a PaymentIntent on the platform. PP transfers the funds to the provider’s connected account after approval. The connected account pays out to the provider’s bank. See [PP-05](../provider-portal/PP-05-payment-flows.md).
 - **Shared-platform ownership:** The squad configures one Stripe Connect sandbox platform, with its platform account ID recorded as `STRIPE_PLATFORM_ACCOUNT_ID` in each subsystem's environment. CP creates/captures the platform charge; PP releases, reverses and refunds that same platform's objects. Use separate least-privilege service credentials for this platform, not unrelated CP/PP Stripe accounts. Provider connected-account IDs are destinations belonging to this platform. PP-05 defines reversal outcomes and webhook ownership.
-- **Rationale:** PayPal Payouts supports a true provider-to-customer payment that is separate from the original (needed for Medium). Stripe Connect natively supports all five escrow operations (authorize, capture, release/transfer, payout, refund) required by PP-MONEY-U01 and CP-MONEY-U04.
-- Each provider stores its `paymentAccountId` (PayPal merchant ID / Stripe `acct_…`). PP returns it in the quote, so CP never needs provider account data.
+- **Rationale:** A single gateway keeps capture, release, reversal and refund references on the same platform (PP-MONEY-U01 and CP-MONEY-U04).
+- PP stores the provider’s Stripe connected account ID (`acct_…`) as `paymentAccountId` and returns it in the quote as `payee.payeeAccountId`.
 
 ### D-08 Cancellation rules
 | Actor | Allowed when | Money returned |
@@ -82,7 +79,7 @@ The SRS documents leave several details to the teams ("teams document fields, ac
 | Customer (via CP, PP-OP-09) | Status `PENDING_APPROVAL` or `CONFIRMED`, and today (branch local) < `checkInDate` | 100% of `priceBreakdown.total` |
 | Receptionist (PP frontend) | Status `PENDING_APPROVAL` or `CONFIRMED`, and today < `checkOutDate` | 100% |
 | Anyone | `CANCELLED` or `COMPLETED` | `409 STATE_CONFLICT` |
-- A cancellation **releases the reserved quantity immediately**, then starts the return (Medium payout / Ultimo refund). The booking is `CANCELLED` even while the return is `PENDING` or `FAILED`. A failed return is retried by PP (3 attempts) and stays visible to both sides (PP-MONEY-M03).
+- A cancellation **releases the reserved quantity immediately**, then starts the Stripe refund process. The booking is `CANCELLED` even while the return is `PENDING` or `FAILED`. A failed return is retried by PP (3 attempts) and stays visible to both sides (PP-MONEY-M03).
 
 ### D-09 Mapping booking status to CP's three booking groups (CP-BOOK-S02)
 PP supplies `status` and the dates. CP combines them with its own review data (CP owns reviews):
@@ -121,23 +118,16 @@ A confirmed, ongoing stay with no review appears in **both** `1. Pending and Act
   - Unfavorite before publication (`FAVORITE_REMOVED`) → the scheduled publication is cancelled.
 - **Interpretation:** the "−1 day" is what makes the SRS worked example come out at 11 Feb 2027 for a 12 Apr 2027 start, so the squad applies it to every event.
 
-### D-13 Medium "refund" wording vs a separate payout
-- **Conflict:** CP-MONEY-M03 says "trigger a refund". PP-MONEY-M02 says the return is a **separate** provider-to-customer payout and is "not the original payment's refund-API operation".
-- **Decision:** Follow PP-MONEY-M02, the beneficiary's own specification: Medium uses a **PayPal payout**. CP displays it to the customer as a "refund", but in data it is `returnPaymentReference` (payout), separate from `originalPaymentReference`. At Ultimo, escrow uses the real Stripe refund.
+### D-13 Cancellation refunds
+- **Decision:** PP refunds the Stripe charge for a cancelled booking. If PP already transferred funds to the provider, it first reverses that transfer. CP displays the refund status from PP-OP-11.
+- **References:** Keep the original PaymentIntent ID in `originalPaymentReference` and the Stripe Refund ID in `returnPaymentReference`. A successful transfer reversal does not establish that the customer received a refund.
 
 ### D-14 Booking rejected after payment was captured
-- **Problem:** At Medium/Ultimo, CP captures the payment **before** sending the booking. The booking can then be rejected (rooms sold out, quote expired, validation error).
+- **Problem:** CP captures the payment **before** sending the booking. The booking can then be rejected (rooms sold out, quote expired, validation error).
 - **Quote hold:** PP-OP-05 holds inventory for 15 minutes. Booking creation consumes the hold and binds the quote, CP order and gateway payment in one transaction. The hold reduces the risk of a rejection after capture; it does not remove it.
-- **Terminal rejection:** Before either team returns the money, PP verifies the capture against the original checkout. Lock the quote and recheck the order and payment bindings before writing the rejection. In the [booking store](../provider-portal/PP-03-bookings.md#booking-and-payment-records), mark the quote `REJECTED_COMPENSATION_AUTHORIZED`, save the order and capture references on its `Payment` row, and save the rejection in `IdempotencyRecord` in the same transaction. If booking creation or another rejection already won, apply the replay or conflict rule instead. A new purchase needs a new quote, order and payment.
+- **Terminal rejection:** Before CP refunds the charge, PP verifies the capture against the original checkout. Lock the quote and recheck the order and payment bindings before writing the rejection. In the [booking store](../provider-portal/PP-03-bookings.md#booking-and-payment-records), mark the quote `REJECTED_COMPENSATION_AUTHORIZED`, save the order and capture references on its `Payment` row, and save the rejection in `IdempotencyRecord` in the same transaction. If booking creation or another rejection already won, apply the replay or conflict rule instead. A new purchase needs a new quote, order and payment.
 - **Extra capture on a used quote:** A conflict does not authorize a refund. Reconcile any separate capture manually using its gateway reference. Do not overwrite the existing payment or refund the capture tied to the original booking.
-- **Who returns the money depends on where it sits (D-07).**
-
-| Level | Where the captured money is | Who returns it | Error fields PP sets |
-|---|---|---|---|
-| Medium (`DIRECT`, PayPal) | The provider's PayPal merchant account | **PP** submits a refund of the original capture (`POST /v2/payments/captures/{id}/refund`) | `refundRequiredByPayer=false`. Once PP has a refund reference: `refundIssuedByBeneficiary=true`, `returnPaymentReference`, `returnPaymentStatus` |
-| Ultimo (`ESCROW`, Stripe Connect) | The squad's shared platform balance, charged by CP | **CP** refunds its own platform charge (CP holds platform credentials, D-07) | `refundRequiredByPayer=true` |
-
-- At Medium, save the refund status and reference on the existing `Payment` row. If the refund outcome is uncertain and PP has no reference yet, return retryable `503` with `refundRequiredByPayer=false`. Cancellation of an existing booking still uses a separate payout (D-13, `PP-MONEY-M02`). For escrow, CP acts only on PP's explicit authorization and refunds the verified capture from that request. Both use the [gateway recovery rules](../provider-portal/PP-05-payment-flows.md#recovering-pending-gateway-actions). On replay, PP reports the latest PayPal refund status from `Payment`, not the Redis snapshot.
+- **Refund owner:** CP refunds the original Stripe platform charge only when PP returns `refundRequiredByPayer=true` for a verified, unbound capture after durable rejection. Follow the [gateway recovery rules](../provider-portal/PP-05-payment-flows.md#recovering-pending-gateway-actions). PP handles cancellations of existing bookings under D-13.
 - **Unknown outcome:** A timeout, `503`, lost reply, duplicate binding or empty in-flight lookup does not authorize a refund. Keep the original write key and reconcile through a replay or [PP-OP-08's order lookup](../provider-portal/PP-03-bookings.md#pp-op-08-listcustomerbookings). Unique bindings survive Redis expiry and workflow archiving.
 
 ### D-15 Time zones

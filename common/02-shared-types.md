@@ -39,7 +39,7 @@ Every operation references these types. Field types use JSON Schema names (`stri
 ### BookingStatus (PP is authoritative)
 | Value | Meaning | Rooms reserved? |
 |---|---|---|
-| `PENDING_APPROVAL` | Created and paid (Medium+), waiting for the receptionist. No automatic expiry (PP-BOOK-S02). | yes |
+| `PENDING_APPROVAL` | Created and paid, waiting for the receptionist. No automatic expiry (PP-BOOK-S02). | yes |
 | `CONFIRMED` | Approved by the receptionist | yes |
 | `CANCELLED` | Cancelled by the customer or the receptionist | no (released) |
 | `COMPLETED` | The stay's check-out date has passed for a confirmed booking (set by a nightly job) | n/a |
@@ -47,28 +47,20 @@ Every operation references these types. Field types use JSON Schema names (`stri
 ### CancelledBy
 `CUSTOMER`, `RECEPTIONIST`
 
-### PaymentMode (selected by integration level)
-| Value | Level | Description |
-|---|---|---|
-| `SIMULATED` | Simplex | Not used by this squad (no Kafka binding for the simulated order). Kept in the enum for schema compatibility. |
-| `DIRECT` | Medium | Direct customer-to-provider sandbox payment. The return is a separate provider payout (PP-MONEY-M01, M02). Retained for Medium-tier schema compatibility; Squad 5 CP operates exclusively in `ESCROW` mode (`TS-03a`, `TS-03b`). |
-| `ESCROW` | Ultimo | Authorize → capture (held) → release on approval / refund on cancellation (PP-MONEY-U01). Used exclusively by Squad 5 CP (`TS-03a`, `TS-03b`); `DIRECT` stays valid in the schema for Medium-tier compatibility (D-07). |
+### PaymentMode
+`ESCROW` only. CP captures the payment on the squad platform. PP releases it after approval or refunds it on cancellation (D-07).
 
 ### PaymentGateway
-`NONE` (simulated), `PAYPAL_SANDBOX` (Medium-tier compatibility only; not initiated by Squad 5 CP), `STRIPE_SANDBOX` (Squad 5 CP's active gateway). See Decision D-07.
+`STRIPE_SANDBOX` only. Both portals use the same Stripe Connect sandbox platform.
 
 ### PaymentState (payer-side state reported by CP in the booking request)
-| Value | Used with |
-|---|---|
-| `SIMULATED_ISSUED` | SIMULATED |
-| `CAPTURED` | DIRECT |
-| `CAPTURED_HELD` | ESCROW (captured into the platform's escrow balance, not yet released) |
+`CAPTURED_HELD` means Stripe captured the payment and the platform still holds the funds.
 
 ### ReturnPaymentStatus (beneficiary-side outcome, PP-MONEY-M03)
 | Value | Meaning |
 |---|---|
-| `NOT_REQUIRED` | Nothing to return (e.g. simulated order, or not yet paid) |
-| `PENDING` | Payout or refund submitted, not yet final |
+| `NOT_REQUIRED` | No refund is due |
+| `PENDING` | Refund pending, including any transfer reversal needed first |
 | `SUCCEEDED` | Money returned to the customer |
 | `FAILED` | Gateway rejected the return. `failureCause` is filled. |
 
@@ -215,7 +207,7 @@ Everything in `RoomSummary`, plus:
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | customerId | string | yes | CP's application user ID |
-| email | string | yes | Shown to the receptionist; used for PayPal payout (Medium) |
+| email | string | yes | Shown to the receptionist |
 | phone | string | yes | E.164 |
 | countryOfResidence | string | yes | ISO alpha-2 |
 
@@ -234,13 +226,13 @@ Everything in `RoomSummary`, plus:
 | mode | PaymentMode | yes | |
 | gateway | PaymentGateway | yes | |
 | orderId | string | yes | CP order ID (payer-side) |
-| paymentReference | string | yes (DIRECT/ESCROW) | PayPal capture ID, or Stripe PaymentIntent ID |
-| chargeReference | string | ESCROW only | Stripe Charge ID (needed for the transfer `source_transaction` and for refunds) |
+| paymentReference | string | yes | Stripe PaymentIntent ID |
+| chargeReference | string | yes | Stripe Charge ID (needed for the transfer `source_transaction` and for refunds) |
 | state | PaymentState | yes | |
 | amount | Money | yes | Must equal `quote.priceBreakdown.total` |
-| paidAt | string | yes (DIRECT/ESCROW) | UTC timestamp |
+| paidAt | string | yes | UTC capture timestamp |
 
-The schemas enforce the payment-mode combinations: SIMULATED uses gateway `NONE` and state `SIMULATED_ISSUED` with no real-payment references/time; DIRECT uses `PAYPAL_SANDBOX` and `CAPTURED`, requiring payment reference and paid time (Medium-tier compatibility only; Squad 5 CP does not initiate `DIRECT` bookings); ESCROW uses `STRIPE_SANDBOX` and `CAPTURED_HELD`, requiring payment reference, charge reference and paid time. Empty references are invalid. Monetary equality, gateway ownership and metadata binding are backend validations in PP-03.
+CP sends `ESCROW`, `STRIPE_SANDBOX` and `CAPTURED_HELD` together. Both Stripe references must be nonempty. PP verifies the amount, account ownership and metadata against Stripe (PP-03).
 
 ### BookingSummary
 | Field | Type | Required | Notes |
@@ -263,17 +255,17 @@ The schemas enforce the payment-mode combinations: SIMULATED uses gateway `NONE`
 |---|---|---|---|
 | mode | PaymentMode | yes | |
 | orderId | string (uuid) | no | Original CP order ID retained for reconciliation |
-| originalPaymentReference | string | DIRECT/ESCROW | Preserved after cancellation (PP-MONEY-M03) |
-| escrowStatus | EscrowReleaseStatus | ESCROW | |
+| originalPaymentReference | string | yes | Stripe PaymentIntent ID preserved after cancellation (PP-MONEY-M03) |
+| escrowStatus | EscrowReleaseStatus | yes | |
 | releaseReference | string | when `escrowStatus=RELEASED` | Stripe Transfer ID once released; preserved after reversal/refund. |
 | transferReversalStatus | TransferReversalStatus | when reversal is attempted | Separate transfer recovery outcome; absent means not required |
 | transferReversalReference | string | on successful reversal | Stripe TransferReversal ID (`trr_...`), retained after refund |
 | transferReversalFailureCause | string | on failed reversal | Gateway cause of transfer recovery failure; kept distinct from the customer refund cause |
 | returnPaymentStatus | ReturnPaymentStatus | yes | |
-| returnPaymentReference | string | when return succeeds | PayPal payout batch/item ID, or Stripe Refund ID. May also be present while pending/failed; kept separate from the original. |
+| returnPaymentReference | string | when return succeeds | Stripe Refund ID. Keep it separate from the original payment, including while pending or after failure. |
 | failureCause | string | no | Gateway's failure reason when available |
 
-`SIMULATED` always uses `returnPaymentStatus=NOT_REQUIRED` with no real gateway references. `DIRECT` has no escrow/release fields. `REFUNDED` means the customer return actually succeeded, not merely that a transfer was reversed.
+`REFUNDED` means the customer refund succeeded. A transfer reversal alone leaves the refund pending.
 
 ### CancellationInfo
 | Field | Type | Required | Notes |

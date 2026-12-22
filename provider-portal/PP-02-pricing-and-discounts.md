@@ -29,7 +29,7 @@ PP owns the discount packages and room policies, so **PP calculates the price** 
 | quantity | integer | yes | ≥ 1 |
 | adults | integer | yes | ≥ 1 |
 | children | integer | yes | ≥ 0. Rule: `quantity ≤ adults + children` (PP-BOOK-S02, CP-BOOK-S02) |
-| paymentMode | PaymentMode | yes | Tells PP which payee data to return |
+| paymentMode | PaymentMode | yes | Must be `ESCROW` |
 
 ### Response payload (`CREATE_QUOTE_RESULT`, `status=OK`)
 | Field | Type | Notes |
@@ -40,7 +40,7 @@ PP owns the discount packages and room policies, so **PP calculates the price** 
 | quantity / adults / children | integer | |
 | priceBreakdown | PriceBreakdown | `total` is the amount CP must charge |
 | membershipVerified | boolean | `true` when CP-OP-02 confirmed an active Premium membership |
-| payee | object | `{ gateway, payeeAccountId, payeeDisplayName }`. Omitted for `SIMULATED`. For ESCROW this identifies the intended connected provider for a **later PP release**; CP captures into the configured squad platform, not this connected account. |
+| payee | object | Required. `{ gateway, payeeAccountId, payeeDisplayName }` identifies the Stripe connected account for the later transfer by PP. |
 | holdExpiresAt | string | UTC, `createdAt` + 15 min |
 | createdAt | string | |
 
@@ -136,4 +136,4 @@ The `priceBreakdown` has no `discount` field, and `total` = `subtotal`. `members
 - **Policy cancelled while a quote is open:** The quote keeps its price until it expires (D-06).
 - One active hold per `customerId` + `roomId`. A new quote replaces the previous hold.
 - **CP Integration & Callback Re-entrancy (`BookingModule` ↔ `MembershipModule`):** When CP's `BookingModule` (`POST /api/v1/customer/bookings/quotes`) sends `CREATE_QUOTE`, PP sends `GET_MEMBERSHIP` (CP-OP-02) back to CP before it replies, within a 7 s budget so the quote reply fits CP's 10 s attempt (`04-kafka.md` §4). To prevent deadlocks, CP's `BookingModule` does **not** hold a database transaction lock while awaiting the quote reply, and `MembershipModule`'s `cp-membership-service` consumer (`membership/api/external/partner/kafka/listen`) runs independently from `BookingModule`'s `cp-booking-reply` consumer.
-- **How CP uses `payee.payeeAccountId`:** Squad 5 CP operates exclusively in `ESCROW` (Stripe Connect Sandbox) mode (`TS-03b`), capturing on the squad's Stripe platform without `transfer_data[destination]`; PP uses the connected account ID later to release the funds (see [PP-05](PP-05-payment-flows.md#2-ultimo-escrow-stripe-sandbox-connect-separate-charges-and-transfers) for the shared Stripe `transfer_group`). For Medium-tier `DIRECT` compatibility, `payee.merchant_id` would be set to the provider's PayPal merchant ID.
+- **Stripe destination:** CP captures on the squad’s Stripe Connect platform without `transfer_data[destination]` (`TS-03b`). PP uses `payee.payeeAccountId` for the transfer after approval. Both use the CP order ID as the [transfer group](PP-05-payment-flows.md#stripe-connect-escrow).
