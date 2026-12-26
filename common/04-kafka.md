@@ -160,8 +160,7 @@ A responder must reply within its caller's per-attempt timeout, so it cannot spe
 - Cache only final business outcomes (success or terminal rejection) for 24 h under `processed:{source}:{type}:{correlationId}`. 
     - Do not cache a transient error or timeout as a final outcome. 
     - On replay, use a new response `messageId` and `timestamp`, copy the request's `correlationId` and `traceId`, and set `causationId`. For errors, set `error.requestId` to the current attempt's `messageId`.
-- For writes, check the durable record keyed by authenticated partner + operation + `idempotencyKey` before retrying the work. Replay a final outcome, if the write is still in flight or its outcome is uncertain, do not start another write or authorize compensation. Changed input returns `IDEMPOTENCY_CONFLICT`. [Quote, order and payment uniqueness and terminal rejections](../provider-portal/PP-03-bookings.md#pp-op-06-createbooking) survive Redis expiry.
-- For a D-14 rejection, read mutable refund status from the durable record on replay. Do not replay a cached refund status.
+- For writes, check the durable record keyed by authenticated partner + operation + `idempotencyKey` before retrying the work. Replay a final outcome; if the write is still in flight or its outcome is uncertain, do not start another write or authorize compensation. Changed input returns `IDEMPOTENCY_CONFLICT`. [Quote, order and payment uniqueness and terminal rejections](../provider-portal/PP-03-bookings.md#pp-op-06-createbooking) survive Redis expiry.
 
 **Example: CP recovers during a rating request.** PP sends `GET_RATING_STATISTICS`. CP's review shard is down, so CP replies with `ERROR` and `error.httpStatus: 503` without caching it as final. PP waits 1 s and resends with the same correlation ID, a new message ID and `attempt: 2`. The shard has recovered, so CP queries it again and replies `OK`. PP completes the request.
 
@@ -171,9 +170,9 @@ A responder must reply within its caller's per-attempt timeout, so it cannot spe
 
 - **Delivery:** at-least-once. Producers use `acks=all` and `enable.idempotence=true`. Consumers commit offsets **after** processing. Responders are idempotent (§4).
 - **PP booking failover (`PP-BOOK-U01`):** The instances on Machines 1 and 2 share the booking store and join `pp-booking-service`. If one fails, Kafka moves its partitions to the other, which resumes from the last committed offset. CP keeps the same Kafka entry point. For PP's own frontend, the gateway routes through service discovery and the circuit breaker.
-- **CP rating failover (CP SRS §3):** `RatingModule` (`rating/api/external/partner/kafka/listen`) joins `cp-rating-service` on `rs.rating-stats.request.v1` in both instances of the monolith. If one fails, Kafka moves its partitions to the other. CP does not deploy a separate rating service.
+- **CP rating failover (CP SRS §3):** `RatingModule` (`rating/api/external/partner/messaging/kafka.listen.ts`) joins `cp-rating-service` on `rs.rating-stats.request.v1` in both instances of the monolith. If one fails, Kafka moves its partitions to the other. CP does not deploy a separate rating service.
 - **Ordering:** guaranteed per key. All events for one `bookingId` arrive in order.
-- **Backend independence (`PP-SEARCH-U02`, `PP-ROOM-U02`, `PP-RATING-U01`, `CP-RATING-U01`):** Each partner-facing CP module (`SearchModule`, `MembershipModule`, `EventModule`, `RatingModule`, `BookingModule`, `PaymentModule`) runs its own Kafka producers and consumers under `api/external/partner/kafka/*`. A microservice deployment could use the same topics, envelopes and groups in §6 without a contract change.
+- **Backend independence (`PP-SEARCH-U02`, `PP-ROOM-U02`, `PP-RATING-U01`, `CP-RATING-U01`):** Each partner-facing CP module (`SearchModule`, `MembershipModule`, `EventModule`, `RatingModule`, `BookingModule`, `PaymentModule`) runs its own Kafka producers and consumers under `api/external/partner/messaging/*`. A microservice deployment could use the same topics, envelopes and groups in §6 without a contract change.
 
 ## 6. Security and ACLs
 

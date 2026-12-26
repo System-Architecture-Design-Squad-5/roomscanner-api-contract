@@ -150,12 +150,12 @@ Track this contract as a **separate task** in the *Documentation* column (Common
 
 ## 7. Sign-off
 
-Both portals use Stripe Connect sandbox exclusively. The updated [payment decisions](common/03-agreed-decisions.md) remove the previous compatibility modes and beneficiary refund fields on rejected bookings. The existing Stripe messages keep their field names. Before rollout, both leads must approve the breaking change and coordinate the new booking topics under Section 5. The cross-squad [PMS contract](pms/PMS-cross-ecosystem.md) is a separate agreement, also signed off by both squads.
+Both portals use Stripe Connect sandbox exclusively. The updated [payment decisions](common/03-agreed-decisions.md) remove the previous compatibility modes and beneficiary refund fields on rejected bookings. The existing Stripe `ESCROW` messages keep their exact field names and wire format. Because no `DIRECT` or `SIMULATED` traffic was ever deployed on `.v1`, CP recommends keeping the existing `rs.booking.*.v1` topics under a pre-production squad waiver (pending joint lead confirmation under Section 5). The cross-squad [PMS contract](pms/PMS-cross-ecosystem.md) is a separate agreement, also signed off by both squads.
 
 **Integration rules for review**
 1. **Integration level.** Every CP↔PP request, response and event uses the **Kafka bindings** in the operation index, regardless of backend architecture. There is no partner REST API ([D-01](common/03-agreed-decisions.md#d-01-target-integration-level-and-transports)).
 2. **Stripe refunds (D-13, D-14).** CP refunds a rejected capture only when PP returns `refundRequiredByPayer=true`. PP handles refunds for cancelled bookings.
-3. **CP module names** used in this contract (`MembershipModule`, `EventModule`, `RatingModule`, `BookingModule`, `SearchModule`, `PaymentModule`) match CP's modular monolith architecture (ARCH-D06), where each partner-facing business module owns its own `api/external/partner/kafka/*` adapter.
+3. **CP module names & adapter paths** used in this contract (`MembershipModule`, `EventModule`, `RatingModule`, `BookingModule`, `SearchModule`, `PaymentModule`) match CP's modular monolith architecture (`BE-M01`–`BE-M08`), where each partner-facing business module owns its own `api/external/partner/messaging/*` adapter (`kafka.request.ts` / `kafka.listen.ts`).
 
 ## 8. Requirement coverage
 
