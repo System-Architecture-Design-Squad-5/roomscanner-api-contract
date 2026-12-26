@@ -3,7 +3,7 @@
 **Owner:** Customer Portal · **Consumer:** Provider Portal · **Transport:** Kafka `rs.rating-stats.request.v1` → `rs.rating-stats.response.v1` (PP produces as `pp-svc`, CP serves as `cp-svc`)
 **SRS:** PP-RATING-S01, M01, U01, U02 · CP-RATING-M03, U01, U02 · CP SRS §3 "Reviews and rating statistics" · **Decisions:** D-11, D-17
 
-Customer Portal is the authoritative owner of customer reviews and rating statistics (provider-level, per `CP-RATING` §2.6). Within CP's **Modular Monolith**, `RatingModule` serves `CP-OP-01` directly via `rating/api/external/partner/kafka/listen` → `partner/interface` → `RatingService`.
+Customer Portal is the authoritative owner of customer reviews and rating statistics (provider-level, per `CP-RATING` §2.6). Within CP's **Modular Monolith**, `RatingModule` serves `CP-OP-01` directly via `rating/api/external/partner/messaging/kafka.listen.ts` → `partner.interface.ts` (`IRatingPartnerService`) → `RatingStatisticsService`.
 
 ---
 
@@ -23,7 +23,7 @@ Statistics are **on demand only**: no rating-change push and no real-time refres
 | `commentsLimit` | integer | no | `1–50`, default `10` |
 | `commentsCursor` | string | no | Opaque cursor for comment pagination |
 
-`overall` and `totalReviews` are always returned. `PRESET_OPTIONS` implies `SUBCATEGORIES`; requesting subcategories returns all three named subcategories. Without `PRESET_OPTIONS`, their `presetOptions` arrays are empty. `COMMENTS` includes the requested comment page; omit `comments` otherwise. Averages are omitted when the corresponding count is zero. The response example below shows only the Service entry to keep it readable; real requests for subcategories return Service, Friendliness and Room.
+`overall` and `totalReviews` are always returned, and `providerId` is normalized to lowercase UUID. Because preset options are nested inside each subcategory, requesting either `SUBCATEGORIES` or `PRESET_OPTIONS` returns all three subcategories (`SERVICE`, `FRIENDLINESS`, `ROOM`) with their six preset options each. `COMMENTS` includes the requested page of active written comments; omit `comments` otherwise. Averages are omitted when the corresponding count is zero. The response example below shows only the Service entry to keep it readable; real requests for subcategories return Service, Friendliness and Room.
 
 **Request (Kafka envelope)**
 
@@ -100,7 +100,7 @@ Statistics are **on demand only**: no rating-change push and no real-time refres
 *(`FRIENDLINESS` and `ROOM` entries have the same shape and use the authoritative 18-option `PresetFeedbackOptionCatalogue` in `common/02-shared-types.md`: `FRD-45-A/B`, `FRD-3-A/B`, `FRD-12-A/B` and `RM-45-A/B`, `RM-3-A/B`, `RM-12-A/B`.)*
 
 ### Shard Routing & Redundancy (`BE-M07`, `CP-RATING-U02`, CP SRS §3)
-- **Targeted Sharding:** CP shards reviews by **`providerId`** (`crc32(providerId) % 2` across `review_shard_0` / `review_shard_1`). A request for one provider touches exactly one shard; deleted reviews reside in a shard-local `archived_reviews` table inside each owning review shard (`CP-RATING-S04`, CP `SEC-07`, `DOM-04`).
+- **Targeted Sharding & Caching:** CP shards reviews by **`providerId`** (`crc32(providerId) % 2` across `review_shard_0` / `review_shard_1`) and caches computed provider statistics in `redis-cache` alongside `asOf`. A request for one provider touches at most one review shard; deleted reviews reside in a shard-local `archived_reviews` table inside each owning review shard (`CP-RATING-S04`, CP `SEC-07`, `DOM-04`).
 - **Redundant Rating Service:** CP runs a second instance of the CP modular monolith (same single deployable, all modules); both instances' rating consumers join group `cp-rating-service` on `rs.rating-stats.request.v1`, so requests continue to be served if one instance fails (`common/04-kafka.md` §5). There is no separate rating microservice.
 
 ### Errors (`status=ERROR`, `httpStatus` in brackets)

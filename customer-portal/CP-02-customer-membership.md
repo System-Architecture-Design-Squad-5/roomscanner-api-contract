@@ -3,7 +3,7 @@
 **Owner:** Customer Portal · **Consumer:** Provider Portal · **Transport:** Kafka `rs.membership.request.v1` → `rs.membership.response.v1` (PP produces as `pp-svc`, CP serves as `cp-svc`)
 **SRS:** PP-DISCOUNT-S02 · CP-SUB-S01, S02 · **Decisions:** D-06
 
-Customer Portal is the authoritative owner of customer accounts (`AuthModule`) and \$100/year Premium subscriptions (`MembershipModule`, CP-SUB-S01/S02). Within CP's **Modular Monolith**, `MembershipModule` serves `CP-OP-02` directly via `membership/api/external/partner/kafka/listen` → `partner/interface` → `MembershipService`. Event modules do not own membership data.
+Customer Portal is the authoritative owner of customer accounts (`AuthModule`) and \$100/year Premium subscriptions (`MembershipModule`, CP-SUB-S01/S02). Within CP's **Modular Monolith**, `MembershipModule` serves `CP-OP-02` directly via `membership/api/external/partner/messaging/kafka.listen.ts` → `partner.interface.ts` (`IMembershipPartnerService`) → `MembershipService`. Event modules do not own membership data.
 
 ---
 
@@ -58,12 +58,12 @@ Customer Portal is the authoritative owner of customer accounts (`AuthModule`) a
 ```
 
 ### Data Storage & Lookup (`CP-SUB-S01`, `CP-SUB-S02`)
-All `MembershipModule` tables (`MembershipPlan`, `PremiumPurchase`, `PremiumPeriod`, `MembershipEmailLog`) reside in CP's non-sharded `core_db` (with account existence indexed in `core_db.account_shard_directory`), so `CP-OP-02` computes `tier`/`status`/`validFrom`/`validUntil` directly from `core_db.premium_period` without scatter-gather scans.
+`MembershipModule` stores `PremiumPurchase` and `MembershipEmailLog` on the **customer's account shard** (`shard_vn`, `shard_sg`, or `shard_intl`), co-located with `Account` and `CustomerProfile` (and migrated atomically when the customer changes country of residence). `CP-OP-02` resolves the owning shard in one lookup via `core_db.account_shard_directory`, then reads that single shard (protected by `ShardCircuitBreaker`, no scatter-gather scans) for the customer's latest `PAID` `PremiumPurchase` to compute `tier`, `status`, `validFrom` (`starts_at`), and `validUntil` (`ends_at`).
 
 ### Errors (`status=ERROR`, `httpStatus` in brackets)
 - `VALIDATION_ERROR` (400): `customerId` is not a UUID.
 - `RESOURCE_NOT_FOUND` (404): unknown `customerId`.
-- `SERVICE_UNAVAILABLE` (503): `core_db` or database unavailable. PP resends, then fails closed: no Premium discount is applied without verification (`D-06`).
+- `SERVICE_UNAVAILABLE` (503): `core_db` account directory lookup or the customer's account shard is unavailable. PP resends, then fails closed: no Premium discount is applied without verification (`D-06`).
 
 ```json
 {

@@ -3,7 +3,7 @@
 **Owner:** Customer Portal · **Consumer:** Provider Portal · **Transport:** Kafka `rs.event.favorite.v1` (CP → PP, one-way)
 **SRS:** CP-EVENT-U01, U02, U03 · PP-EVENT-U02 · **Decision:** D-12
 
-Customer Portal (`EventModule`, owning its `event/api/external/partner/kafka/*` adapters and `EventOutbox`) is the authoritative owner of regional tourist events and customer favorites. CP creates **both** `rs.event.favorite.v1` and `rs.event.notification.v1` (`CP-EVENT-U01`).
+Customer Portal (`EventModule`, owning `event/api/external/partner/messaging/kafka.request.ts`, `kafka.listen.ts`, and `EventOutbox`) is the authoritative owner of regional tourist events and customer favorites. CP creates **both** `rs.event.favorite.v1` and `rs.event.notification.v1` (`CP-EVENT-U01`).
 
 ---
 
