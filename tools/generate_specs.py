@@ -1118,7 +1118,7 @@ async_doc = {
         "description": (
             "The squad API contract between Provider Portal and Customer Portal. Kafka is the only CP <-> PP transport (INT-U01 to INT-U03). Provider Portal (PP) runs a Microservices "
             "architecture (BE-U01 to BE-U09), while Customer Portal (CP) runs a Modular Monolith architecture (BE-M01 to BE-M08) "
-            "where each partner-facing business module owns its own Kafka adapter (`api/external/partner/kafka/*`). Operations are described from the Provider Portal's point of view: `receive` operations "
+            "where each partner-facing business module owns its own Kafka adapter (`api/external/partner/messaging/*`). Operations are described from the Provider Portal's point of view: `receive` operations "
             "are served by PP, `send` operations are produced by PP. The Customer Portal performs the mirror operation on each channel.\n\n"
             "Every message uses the envelope in `common/04-kafka.md` Section 1. Requests carry `replyTo`; responses copy the "
             "request's `correlationId` (INT-U02). A resend keeps the `correlationId`, gets a new `messageId` and increments `attempt` "
